@@ -1,6 +1,6 @@
 # Pending
 
-- Set timeouts on the reporting HTTP connection so a slow or unreachable Scout host can no longer block the reporting thread indefinitely (previously fell back to Net::HTTP's 60s default). Configurable via `connect_timeout` / `read_timeout` (both default 5s).
+- Set connect, read and write timeouts on the reporting HTTP connection so a slow or unresponsive Scout host can no longer block the reporting thread for Net::HTTP's 60s default. Configurable via `connect_timeout`, `read_timeout` and `write_timeout` (each defaults to 5s; `write_timeout` requires Ruby 2.6+). A value that isn't a positive number of seconds falls back to the default.
 
 # 7.0.0
 

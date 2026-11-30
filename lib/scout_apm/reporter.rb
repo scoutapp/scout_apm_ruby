@@ -128,11 +128,13 @@ module ScoutApm
       # Bound how long a single reporting attempt can block. Without these,
       # Net::HTTP falls back to a 60s default and a slow or unreachable host
       # leaves the reporting thread stuck inside a native call (DNS, TLS,
-      # socket read). That is especially dangerous in a preloaded/forking app
-      # server, where a thread blocked there at fork() time can leave the
-      # forked worker holding a lock that no surviving thread will release.
+      # socket read or write). That is especially dangerous in a
+      # preloaded/forking app server, where a thread blocked there at fork()
+      # time can leave the forked worker holding a lock that no surviving
+      # thread will release. Net::HTTP#write_timeout= only exists on Ruby 2.6+.
       http.open_timeout = config.value("connect_timeout")
       http.read_timeout = config.value("read_timeout")
+      http.write_timeout = config.value("write_timeout") if http.respond_to?(:write_timeout=)
 
       if url.is_a?(URI::HTTPS)
         http.use_ssl = true

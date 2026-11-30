@@ -29,6 +29,18 @@ class ReporterTest < Minitest::Test
     URI.parse("https://checkin.scoutapp.com/apps/checkin.scout")
   end
 
+  # Net::HTTP#write_timeout= only exists on Ruby 2.6+.
+  def skip_unless_write_timeout_supported
+    skip "Net::HTTP#write_timeout= requires Ruby 2.6+" unless Net::HTTP.method_defined?(:write_timeout=)
+  end
+
+  def with_env(vars)
+    vars.each { |k, v| ENV[k] = v }
+    yield
+  ensure
+    vars.each_key { |k| ENV.delete(k) }
+  end
+
   def test_http_does_not_set_ca_file_when_default_is_nil
     config = FakeConfigOverlay.new('ssl_cert_file' => nil)
     reporter = ScoutApm::Reporter.new(FakeContext.new(config), :checkin)
@@ -55,6 +67,13 @@ class ReporterTest < Minitest::Test
     assert_equal 5, http.read_timeout
   end
 
+  def test_sets_default_write_timeout_on_http_connection
+    skip_unless_write_timeout_supported
+    http = reporter_for.send(:http, https_uri)
+
+    assert_equal 5, http.write_timeout
+  end
+
   def test_honors_configured_timeouts
     http = reporter_for('connect_timeout' => 2, 'read_timeout' => 3).send(:http, https_uri)
 
@@ -62,11 +81,41 @@ class ReporterTest < Minitest::Test
     assert_equal 3, http.read_timeout
   end
 
+  def test_honors_configured_write_timeout
+    skip_unless_write_timeout_supported
+    http = reporter_for('write_timeout' => 4).send(:http, https_uri)
+
+    assert_equal 4, http.write_timeout
+  end
+
   def test_coerces_string_timeouts_from_env
     http = reporter_for('connect_timeout' => "7", 'read_timeout' => "8").send(:http, https_uri)
 
     assert_equal 7, http.open_timeout
     assert_equal 8, http.read_timeout
+  end
+
+  def test_allows_fractional_timeouts
+    http = reporter_for('connect_timeout' => "0.5", 'read_timeout' => 2.5).send(:http, https_uri)
+
+    assert_in_delta 0.5, http.open_timeout
+    assert_in_delta 2.5, http.read_timeout
+  end
+
+  def test_invalid_timeouts_from_env_fall_back_to_defaults
+    env = {
+      'SCOUT_READ_TIMEOUT' => 'abc',
+      'SCOUT_CONNECT_TIMEOUT' => '0',
+      'SCOUT_WRITE_TIMEOUT' => '-1',
+    }
+    with_env(env) do
+      @context.config = ScoutApm::Config.without_file(@context)
+      http = ScoutApm::Reporter.new(@context, :checkin).send(:http, https_uri)
+
+      assert_equal 5, http.open_timeout
+      assert_equal 5, http.read_timeout
+      assert_equal 5, http.write_timeout if http.respond_to?(:write_timeout)
+    end
   end
 
   def test_sets_timeouts_for_plain_http_endpoints_too

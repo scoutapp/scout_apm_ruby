@@ -2,6 +2,8 @@ require 'test_helper'
 
 require 'scout_apm/config'
 require 'tmpdir'
+require 'logger'
+require 'stringio'
 
 class ConfigTest < Minitest::Test
   def setup
@@ -217,6 +219,83 @@ class ConfigTest < Minitest::Test
     assert_in_delta 0.15, coercion.coerce(15)
     # Clamping
     assert_in_delta 0, coercion.coerce("-2.5")
+  end
+
+  def test_timeout_coercion_accepts_positive_numbers
+    coercion = ScoutApm::Config::TimeoutCoercion.new('read_timeout')
+    # Integers and Floats, as YAML gives them
+    assert_equal 2, coercion.coerce(2)
+    assert_in_delta 2.5, coercion.coerce(2.5)
+    assert_in_delta 0.25, coercion.coerce(0.25)
+    # Numeric strings, as ENV gives them
+    assert_in_delta 2.0, coercion.coerce("2")
+    assert_in_delta 2.5, coercion.coerce("2.5")
+    assert_in_delta 3.0, coercion.coerce(" 3 ")
+  end
+
+  def test_timeout_coercion_falls_back_to_default_for_invalid_values
+    coercion = ScoutApm::Config::TimeoutCoercion.new('read_timeout')
+    default = ScoutApm::Config::ConfigDefaults::DEFAULTS.fetch('read_timeout')
+
+    ["abc", "5s", "", "  ", "0", "-1", "-2.5", 0, 0.0, -1, -2.5,
+     Float::INFINITY, Float::NAN, nil, true, false, [5], {}].each do |val|
+      assert_equal default, coercion.coerce(val), "expected #{val.inspect} to fall back to the default"
+    end
+  end
+
+  def test_timeout_coercion_uses_each_keys_own_default
+    defaults = ScoutApm::Config::ConfigDefaults::DEFAULTS
+    %w[connect_timeout read_timeout write_timeout].each do |key|
+      assert_equal defaults.fetch(key), ScoutApm::Config::TimeoutCoercion.new(key).coerce("abc")
+    end
+  end
+
+  def test_timeout_settings_use_timeout_coercion
+    %w[connect_timeout read_timeout write_timeout].each do |key|
+      assert_kind_of ScoutApm::Config::TimeoutCoercion, ScoutApm::Config::SETTING_COERCIONS.fetch(key)
+      assert_equal 5, ScoutApm::Config::ConfigDefaults::DEFAULTS.fetch(key)
+    end
+  end
+
+  def test_invalid_timeout_from_env_falls_back_to_default
+    ENV['SCOUT_READ_TIMEOUT'] = 'abc'
+    ENV['SCOUT_CONNECT_TIMEOUT'] = '2.5'
+    conf = ScoutApm::Config.without_file(@context)
+    assert_equal 5, conf.value('read_timeout')
+    assert_in_delta 2.5, conf.value('connect_timeout')
+  ensure
+    ENV.delete('SCOUT_READ_TIMEOUT')
+    ENV.delete('SCOUT_CONNECT_TIMEOUT')
+  end
+
+  def test_rejected_timeout_messages_name_rejected_values_only
+    ENV['SCOUT_READ_TIMEOUT'] = '5s'
+    ENV['SCOUT_CONNECT_TIMEOUT'] = '2'
+    conf = ScoutApm::Config.without_file(@context)
+
+    messages = conf.rejected_timeout_messages
+    assert_equal 1, messages.length
+    assert_equal 'Ignoring read_timeout "5s" from environment: expected a positive number of seconds. Using the default of 5.',
+                 messages.first
+  ensure
+    ENV.delete('SCOUT_READ_TIMEOUT')
+    ENV.delete('SCOUT_CONNECT_TIMEOUT')
+  end
+
+  def test_rejected_timeout_messages_empty_for_defaults
+    assert_equal [], ScoutApm::Config.without_file(@context).rejected_timeout_messages
+    assert_equal [], make_fake_config({}).rejected_timeout_messages
+  end
+
+  def test_log_settings_warns_about_rejected_timeouts
+    ENV['SCOUT_WRITE_TIMEOUT'] = '-1'
+    conf = ScoutApm::Config.without_file(@context)
+    io = StringIO.new
+    conf.log_settings(::Logger.new(io))
+
+    assert_match(/WARN -- : Ignoring write_timeout "-1" from environment/, io.string)
+  ensure
+    ENV.delete('SCOUT_WRITE_TIMEOUT')
   end
 
   def test_any_keys_found
