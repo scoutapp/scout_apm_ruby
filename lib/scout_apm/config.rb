@@ -236,8 +236,9 @@ module ScoutApm
     end
 
     # Seconds for a reporting HTTP timeout. Accepts a positive, finite Integer
-    # or Float, or a String that parses strictly as one (e.g. "2", "2.5" from
-    # ENV). Anything else, such as "abc", "5s", "", 0, negatives, nil or
+    # or Float, or a String (e.g. "2", "2.5" from ENV) parsed with
+    # Kernel#Float, so strings like "5s" are rejected rather than truncated.
+    # Anything unusable, such as "abc", "5s", "", 0, negatives, nil or
     # booleans, falls back to the key's entry in ConfigDefaults::DEFAULTS.
     class TimeoutCoercion
       def initialize(key)

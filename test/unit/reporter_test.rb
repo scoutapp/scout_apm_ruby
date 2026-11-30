@@ -124,5 +124,6 @@ class ReporterTest < Minitest::Test
     refute http.use_ssl?
     assert_equal 5, http.open_timeout
     assert_equal 5, http.read_timeout
+    assert_equal 5, http.write_timeout if http.respond_to?(:write_timeout)
   end
 end
