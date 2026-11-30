@@ -13,6 +13,7 @@ require 'scout_apm/environment'
 # application_root - override the detected directory of the application
 # collect_remote_ip - automatically capture user's IP into a Trace's Context
 # compress_payload - true/false to enable gzipping of payload
+# connect_timeout  - seconds to wait when opening a connection to the reporting host before giving up. A positive number; invalid values use the default. Default: 5
 # data_file        - override the default temporary storage location. Must be a location in a writable directory
 # dev_trace        - true or false. Enables always-on tracing in development environmen only
 # direct_host      - override the default "direct" host. The direct_host bypasses the ingestion pipeline and goes directly to the webserver, and is primarily used for features under development.
@@ -27,9 +28,11 @@ require 'scout_apm/environment'
 # name             - override the name reported to APM. This is the name that shows in the Web UI
 # profile          - turn on/off scoutprof (only applicable in Gem versions including scoutprof)
 # proxy            - an http proxy
+# read_timeout     - seconds to wait for a response from the reporting host before giving up. A positive number; invalid values use the default. Default: 5
 # report_format    - 'json' or 'marshal'. Marshal is legacy and will be removed.
 # scm_subdirectory - if the app root lives in source management in a subdirectory. E.g. #{SCM_ROOT}/src
 # uri_reporting    - 'path' or 'full_path' default is 'full_path', which reports URL params as well as the path.
+# write_timeout    - seconds to wait while sending a payload to the reporting host before giving up (Ruby 2.6+). A positive number; invalid values use the default. Default: 5
 # job_params_capture - true/false to enable capturing of job args in the context.
 # job_filtered_params - An array of job argument names to filter/redact out of job reports.
 # record_queue_time - true/false to enable recording of queuetime.
@@ -72,6 +75,7 @@ module ScoutApm
         'collect_remote_ip',
         'compress_payload',
         'config_file',
+        'connect_timeout',
         'data_file',
         'database_metric_limit',
         'database_metric_report_limit',
@@ -98,6 +102,7 @@ module ScoutApm
         'name',
         'profile',
         'proxy',
+        'read_timeout',
         'record_queue_time',
         'job_params_capture',
         'job_filtered_params',
@@ -114,6 +119,7 @@ module ScoutApm
         'start_resque_server_instrument',
         'ssl_cert_file',
         'uri_reporting',
+        'write_timeout',
         'instrument_http_url_length',
         'timeline_traces',
         'auto_instruments',
@@ -229,6 +235,41 @@ module ScoutApm
       end
     end
 
+    # Seconds for a reporting HTTP timeout. Accepts a positive, finite Integer
+    # or Float, or a String (e.g. "2", "2.5" from ENV) parsed with
+    # Kernel#Float, so strings like "5s" are rejected rather than truncated.
+    # Anything unusable, such as "abc", "5s", "", 0, negatives, nil or
+    # booleans, falls back to the key's entry in ConfigDefaults::DEFAULTS.
+    class TimeoutCoercion
+      def initialize(key)
+        @key = key
+      end
+
+      def coerce(val)
+        parse(val) || default
+      end
+
+      # The value as seconds, or nil when it isn't a usable timeout.
+      def parse(val)
+        seconds = case val
+                  when Integer, Float
+                    val
+                  when String
+                    begin
+                      Float(val.strip)
+                    rescue ArgumentError
+                      nil
+                    end
+                  end
+        seconds if seconds && seconds.finite? && seconds > 0
+      end
+
+      # Looked up at call time: ConfigDefaults is defined below SETTING_COERCIONS.
+      def default
+        ConfigDefaults::DEFAULTS.fetch(@key)
+      end
+    end
+
     # Map of config keys to coercions.  Any key not listed here will be passed
     # through without modification.
 
@@ -245,6 +286,9 @@ module ScoutApm
       'monitor' => BooleanCoercion.new,
       'collect_remote_ip' => BooleanCoercion.new,
       'compress_payload' => BooleanCoercion.new,
+      'connect_timeout' => TimeoutCoercion.new('connect_timeout'),
+      'read_timeout' => TimeoutCoercion.new('read_timeout'),
+      'write_timeout' => TimeoutCoercion.new('write_timeout'),
       'database_metric_limit'  => IntegerCoercion.new,
       'database_metric_report_limit' => IntegerCoercion.new,
       'external_service_metric_limit'  => IntegerCoercion.new,
@@ -355,6 +399,24 @@ module ScoutApm
         all_settings.map{|hsh| "#{hsh[:source]} - #{hsh[:key]}: #{hsh[:value]}"}.join("\n")
       )
       logger.debug(ssl_trust_store_message)
+      rejected_timeout_messages.each { |message| logger.warn(message) }
+    end
+
+    # A message for each timeout setting whose supplied value was rejected in
+    # favour of the default, so a typo like SCOUT_READ_TIMEOUT=5s is visible.
+    def rejected_timeout_messages
+      SETTING_COERCIONS.each_with_object([]) do |(key, coercion), messages|
+        next unless coercion.is_a?(TimeoutCoercion)
+
+        overlay = overlay_for_key(key)
+        next if overlay.nil? || overlay.is_a?(ConfigDefaults) || overlay.is_a?(ConfigNull)
+
+        raw_value = overlay.value(key)
+        next if coercion.parse(raw_value)
+
+        messages << "Ignoring #{key} #{raw_value.inspect} from #{overlay.name}: " \
+                    "expected a positive number of seconds. Using the default of #{coercion.default}."
+      end
     end
 
     def ssl_trust_store_message
@@ -410,6 +472,7 @@ module ScoutApm
 
       DEFAULTS = {
         'compress_payload'                     => true,
+        'connect_timeout'                      => 5,    # seconds; Net::HTTP open_timeout for reporting
         'detailed_middleware'                  => false,
         'dev_trace'                            => false,
         'direct_host'                          => 'https://apm.scoutapp.com',
@@ -422,9 +485,11 @@ module ScoutApm
         'log_level'                            => 'info',
         'max_traces'                           => 10,
         'profile'                              => true, # for scoutprof
+        'read_timeout'                         => 5,    # seconds; Net::HTTP read_timeout for reporting
         'report_format'                        => 'json',
         'scm_subdirectory'                     => '',
         'uri_reporting'                        => 'full_path',
+        'write_timeout'                        => 5,    # seconds; Net::HTTP write_timeout for reporting (Ruby 2.6+)
         'remote_agent_host'                    => '127.0.0.1',
         'remote_agent_port'                    => 7721, # picked at random
         'database_metric_limit'                => 5000, # The hard limit on db metrics
