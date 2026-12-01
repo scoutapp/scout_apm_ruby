@@ -200,11 +200,4 @@ class AgentTest < Minitest::Test
 
     assert agent.context.shutting_down?
   end
-
-  private
-
-  def wait_until(timeout = 2)
-    deadline = Time.now + timeout
-    sleep 0.01 until yield || Time.now > deadline
-  end
 end

@@ -9,18 +9,17 @@ module ScoutApm
     end
 
     # Sends the report from the calling thread (the agent's metrics worker).
+    # Errors are the caller's to handle (Agent#send_startup_report).
     def send_now
-      logger.info "Sending Application Startup Info - App Server: #{data[:app_server]}, Framework: #{data[:framework]}, Framework Version: #{data[:framework_version]}, Database Engine: #{data[:database_engine]}"
-      logger.debug("Full Application Startup Info: #{data.inspect}")
+      info = data
+      logger.info "Sending Application Startup Info - App Server: #{info[:app_server]}, Framework: #{info[:framework]}, Framework Version: #{info[:framework_version]}, Database Engine: #{info[:database_engine]}"
+      logger.debug("Full Application Startup Info: #{info.inspect}")
 
-      payload = ScoutApm::Serializers::AppServerLoadSerializer.serialize(data)
+      payload = ScoutApm::Serializers::AppServerLoadSerializer.serialize(info)
       reporter = Reporter.new(context, :app_server_load)
       reporter.report(payload)
 
       logger.debug("Finished sending Startup Info")
-    rescue => e
-      logger.info("Failed Sending Application Startup Info - #{e.message}")
-      logger.debug(e.backtrace.join("\t\n"))
     end
 
     def data

@@ -19,7 +19,7 @@ class AgentForkTest < Minitest::Test
     agent.context.store.track_one!("Instance", "master", 1) # recorded while booting
 
     child = in_child do
-      record_web_request(agent)
+      record_request(agent)
       wait_until { agent.background_worker_running? }
       {
         :reporting => agent.reporting?,
@@ -50,11 +50,11 @@ class AgentForkTest < Minitest::Test
 
     started = Time.now
     child = in_child do
+      child_cpu = cpu_sampler(agent.context.store)
       {
         :metrics => metric_names(agent.context.store),
         :errors => agent.context.error_buffer.count,
-        :fresh_cpu_sampler => !cpu_sampler(agent.context.store).equal?(parent_cpu) &&
-          cpu_sampler(agent.context.store).last_run >= forked_at,
+        :fresh_cpu_sampler => !child_cpu.equal?(parent_cpu) && child_cpu.last_run >= forked_at,
         :reporting => agent.reporting?,
       }
     end
@@ -81,9 +81,7 @@ class AgentForkTest < Minitest::Test
     child = in_child do
       agent.context.become_remote_client!("127.0.0.1", 7721)
       agent.context.error_buffer.capture(StandardError.new("job error"), {})
-      req = ScoutApm::RequestManager.lookup
-      req.start_layer(ScoutApm::Layer.new("Job", "SomeJob"))
-      req.stop_layer
+      record_request(agent, "Job", "SomeJob")
       { :threads => Thread.list.size }
     end
 
@@ -116,10 +114,5 @@ class AgentForkTest < Minitest::Test
 
   def cpu_sampler(store)
     store.instance_variable_get(:@samplers).find { |s| s.is_a?(ScoutApm::Instruments::Process::ProcessCpu) }
-  end
-
-  def wait_until(timeout = 2)
-    deadline = Time.now + timeout
-    sleep 0.01 until yield || Time.now > deadline
   end
 end

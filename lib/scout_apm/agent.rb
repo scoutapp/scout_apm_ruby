@@ -99,11 +99,10 @@ module ScoutApm
         return false unless context.started?
         context.check_fork!
 
-        return false unless background_worker_running? || start_background_worker(true, !@startup_report_sent)
+        # A child forked from a reporting process inherits @reporting_pid, so
+        # it doesn't send another startup report.
+        return false unless background_worker_running? || start_background_worker(true, @reporting_pid.nil?)
 
-        # A child forked from this process inherits these, so it doesn't send
-        # another startup report.
-        @startup_report_sent = true
         @reporting_pid = Process.pid
         true
       end
@@ -240,6 +239,7 @@ module ScoutApm
       AppServerLoad.new(context).send_now
     rescue => e
       logger.info("Failed Sending Application Startup Info - #{e.message}")
+      logger.debug(e.backtrace.join("\t\n"))
     end
     private :send_startup_report
 

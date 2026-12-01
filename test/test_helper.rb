@@ -282,14 +282,19 @@ module TestAgents
     threads.compact.select(&:alive?)
   end
 
-  # Records a web request through the agent's recorder, as an instrumented
-  # controller action would.
-  def record_web_request(agent, name = "users/index")
+  # Records a request through the agent's recorder, as an instrumented
+  # controller action (or job, with type "Job") would.
+  def record_request(agent, type = "Controller", name = "users/index")
     ScoutApm::Agent.stubs(:instance).returns(agent)
     req = ScoutApm::RequestManager.lookup
-    req.start_layer(ScoutApm::Layer.new("Controller", name))
+    req.start_layer(ScoutApm::Layer.new(type, name))
     req.stop_layer
     req
+  end
+
+  def wait_until(timeout = 2)
+    deadline = Time.now + timeout
+    sleep 0.01 until yield || Time.now > deadline
   end
 
   def metric_names(store)
