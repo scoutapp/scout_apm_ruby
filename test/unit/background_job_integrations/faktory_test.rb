@@ -106,4 +106,23 @@ class FaktoryTest < Minitest::Test
       end
     end
   end
+
+  def test_middleware_call_job_exception_with_errors_disabled
+    # With errors_enabled false (the default), a failing job leaves the buffer empty
+    fake_request = stub_everything
+    ScoutApm::RequestManager.stubs(:lookup).returns(fake_request)
+
+    test_context = ScoutApm::AgentContext.new.tap { |c| c.config = make_fake_config('errors_enabled' => false, 'errors_env_capture' => %w()) }
+    ScoutApm::Agent.instance.stubs(:context).returns(test_context)
+
+    job = { "queue" => "critical", "jobtype" => "TestJob", "enqueued_at" => Time.now.iso8601 }
+
+    assert_raises RuntimeError do
+      FaktoryMiddleware.new.call(mock, job) do
+        raise RuntimeError, "Job failed"
+      end
+    end
+
+    assert_equal 0, test_context.error_buffer.count
+  end
 end

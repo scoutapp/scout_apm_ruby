@@ -1,6 +1,8 @@
 # Pending
 
 - Set connect, read and write timeouts on the reporting HTTP connection so a slow or unresponsive Scout host can no longer block the reporting thread for Net::HTTP's 60s default. Configurable via `connect_timeout`, `read_timeout` and `write_timeout` (each defaults to 5s; `write_timeout` requires Ruby 2.6+). A value that isn't a positive number of seconds falls back to the default.
+- Stop capturing background job errors when `errors_enabled` is false (the default). The SolidQueue, GoodJob, DelayedJob, Que, Sneakers, Shoryuken and Faktory integrations captured failed jobs into the error buffer regardless of the setting (#658)
+- Fix `ScoutApm::ErrorService.capture`, which raised `NoMethodError` when errors were enabled (#658)
 
 # 7.0.0
 

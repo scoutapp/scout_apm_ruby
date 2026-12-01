@@ -5,8 +5,26 @@ class ErrorBufferTest < Minitest::Test
   end
 
   def test_captures_and_stores_exceptions_and_env
+    test_context = context_with_config('errors_enabled' => true)
+    ScoutApm::Agent.instance.stub(:context, test_context) do
+      eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
+      eb.capture(ex, env)
+      assert_equal 1, eb.count
+    end
+  end
+
+  def test_drops_exceptions_when_errors_disabled
+    test_context = context_with_config('errors_enabled' => false)
+    eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
+    eb.capture(ex, env)
+    assert_equal 0, eb.count
+    assert_empty eb.get_and_reset_error_records
+  end
+
+  def test_drops_exceptions_by_default
     eb = ScoutApm::ErrorService::ErrorBuffer.new(context)
     eb.capture(ex, env)
+    assert_equal 0, eb.count
   end
 
   def test_only_captures_relevant_environment
@@ -42,6 +60,11 @@ class ErrorBufferTest < Minitest::Test
 
   def context
     ScoutApm::AgentContext.new
+  end
+
+  def context_with_config(values)
+    config = make_fake_config({ 'errors_env_capture' => %w() }.merge(values))
+    ScoutApm::AgentContext.new.tap { |c| c.config = config }
   end
 
   def env
