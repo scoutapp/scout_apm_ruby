@@ -187,9 +187,11 @@ module ScoutApm
       @layaway ||= ScoutApm::Layaway.new(self)
     end
 
+    # Built under the fork mutex for the same reason as the store: an async
+    # recorder that loses the race would leave its thread idling forever.
     def recorder
       check_fork!
-      @recorder ||= RecorderFactory.build(self)
+      @recorder || @fork_mutex.synchronize { @recorder ||= RecorderFactory.build(self) }
     end
 
     # A forked child inherits the parent's unreported metrics, buffered

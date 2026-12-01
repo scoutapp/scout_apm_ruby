@@ -162,6 +162,19 @@ class AgentContextTest < Minitest::Test
     assert_same buffers[0], buffers[1]
   end
 
+  def test_concurrent_first_callers_after_a_fork_share_one_recorder
+    context = make_fake_context('async_recording' => true)
+    context.recorder
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    recorder = ScoutApm::BackgroundRecorder.new(context)
+    ScoutApm::RecorderFactory.expects(:build).once.with { |_| sleep 0.05; true }.returns(recorder)
+
+    recorders = 2.times.map { Thread.new { context.recorder } }.map(&:value)
+
+    assert_same recorders[0], recorders[1]
+  end
+
   def test_async_recorder_has_no_thread_until_the_first_request
     context = make_fake_context('async_recording' => true)
 
