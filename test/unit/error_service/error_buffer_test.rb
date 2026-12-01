@@ -5,8 +5,47 @@ class ErrorBufferTest < Minitest::Test
   end
 
   def test_captures_and_stores_exceptions_and_env
-    eb = ScoutApm::ErrorService::ErrorBuffer.new(context)
+    test_context = make_fake_context('errors_enabled' => true, 'errors_env_capture' => %w())
+    ScoutApm::Agent.instance.stub(:context, test_context) do
+      eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
+      eb.capture(ex, env)
+      assert_equal 1, eb.count
+    end
+  end
+
+  def test_drops_exceptions_when_errors_disabled
+    test_context = make_fake_context('errors_enabled' => false, 'errors_env_capture' => %w())
+    eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
     eb.capture(ex, env)
+    assert_equal 0, eb.count
+  end
+
+  def test_drops_ignored_exceptions_when_errors_enabled
+    test_context = make_fake_context(
+      'errors_enabled' => true,
+      'errors_env_capture' => %w(),
+      'errors_ignored_exceptions' => %w(ErrorBufferTest::FakeError)
+    )
+    eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
+    eb.capture(ex, env)
+    assert_equal 0, eb.count
+  end
+
+  def test_drops_exceptions_ignored_by_callback
+    test_context = make_fake_context('errors_enabled' => true, 'errors_env_capture' => %w())
+    test_context.ignored_exceptions.add_callback { |e| e.message == "Ignore me" }
+    ScoutApm::Agent.instance.stub(:context, test_context) do
+      eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
+      eb.capture(ex("Ignore me"), env)
+      eb.capture(ex, env)
+      assert_equal 1, eb.count
+    end
+  end
+
+  def test_drops_exceptions_by_default
+    eb = ScoutApm::ErrorService::ErrorBuffer.new(context_with_default_config)
+    eb.capture(ex, env)
+    assert_equal 0, eb.count
   end
 
   def test_only_captures_relevant_environment
@@ -40,8 +79,12 @@ class ErrorBufferTest < Minitest::Test
 
   #### Helpers
 
-  def context
-    ScoutApm::AgentContext.new
+  # Built from ConfigDefaults alone, so SCOUT_* variables in the shell
+  # running the suite can't change the result.
+  def context_with_default_config
+    ScoutApm::AgentContext.new.tap do |c|
+      c.config = ScoutApm::Config.new(c, [ScoutApm::Config::ConfigDefaults.new, ScoutApm::Config::ConfigNull.new])
+    end
   end
 
   def env
