@@ -12,15 +12,10 @@ module ScoutApm
     }
 
     # Public API to force a given exception to be captured.
-    # Still obeys the ignore list
-    # Used internally by SidekiqException
+    # Still obeys the ignore list. Delegates to ScoutApm::Error.capture, which
+    # gives an unraised exception a backtrace and coerces a non-Hash env.
     def self.capture(exception, params = {})
-      return if disabled?
-
-      context = ScoutApm::Agent.instance.context
-      return if context.ignored_exceptions.ignored?(exception)
-
-      context.error_buffer.capture(exception, params)
+      ScoutApm::Error.capture(exception, env: params)
     end
 
     def self.enabled?

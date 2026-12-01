@@ -23,6 +23,17 @@ class ErrorServiceTest < Minitest::Test
     end
   end
 
+  def test_capture_sets_backtrace_on_unraised_exception
+    with_context('errors_enabled' => true) do |test_context|
+      ScoutApm::ErrorService.capture(FakeError.new("Whoops"))
+
+      records = test_context.error_buffer.get_and_reset_error_records
+      assert_equal 1, records.length
+      refute_nil records[0].trace
+      refute_empty records[0].trace
+    end
+  end
+
   def test_capture_skips_ignored_exceptions
     with_context('errors_enabled' => true, 'errors_ignored_exceptions' => %w(ErrorServiceTest::FakeError)) do |test_context|
       ScoutApm::ErrorService.capture(FakeError.new("Whoops"))
