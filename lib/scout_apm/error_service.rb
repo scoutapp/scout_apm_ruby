@@ -14,8 +14,8 @@ module ScoutApm
     # Public API to force a given exception to be captured.
     # Still obeys the ignore list. Delegates to ScoutApm::Error.capture, which
     # gives an unraised exception a backtrace and coerces a non-Hash env.
-    def self.capture(exception, params = {})
-      ScoutApm::Error.capture(exception, env: params)
+    def self.capture(exception, env = {})
+      ScoutApm::Error.capture(exception, env: env)
     end
 
     def self.enabled?

@@ -154,6 +154,10 @@ class Minitest::Test
     ScoutApm::Config.new(agent_context, [FakeConfigOverlay.new(values), ScoutApm::Config::ConfigNull.new] )
   end
 
+  def make_fake_context(values)
+    ScoutApm::AgentContext.new.tap { |c| c.config = make_fake_config(values) }
+  end
+
   def agent_context
     ScoutApm::Agent.instance.context
   end

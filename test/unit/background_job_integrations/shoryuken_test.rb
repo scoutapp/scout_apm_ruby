@@ -80,11 +80,11 @@ class ShoryukenTest < Minitest::Test
   end
 
   def test_middleware_call_job_exception_with_errors_disabled
-    # With errors_enabled false (the default), a failing job leaves the buffer empty
+    # With errors_enabled false, a failing job leaves the buffer empty
     fake_request = stub_everything
     ScoutApm::RequestManager.stubs(:lookup).returns(fake_request)
 
-    test_context = ScoutApm::AgentContext.new.tap { |c| c.config = make_fake_config('errors_enabled' => false, 'errors_env_capture' => %w()) }
+    test_context = make_fake_context('errors_enabled' => false, 'errors_env_capture' => %w())
     ScoutApm::Agent.instance.stubs(:context).returns(test_context)
 
     msg = stub(:attributes => {'SentTimestamp' => '1534873927868'})

@@ -15,21 +15,12 @@ class ErrorServiceTest < Minitest::Test
     end
   end
 
-  def test_capture_without_params_when_enabled
-    with_context('errors_enabled' => true) do |test_context|
-      ScoutApm::ErrorService.capture(FakeError.new("Whoops"))
-
-      assert_equal 1, test_context.error_buffer.count
-    end
-  end
-
   def test_capture_sets_backtrace_on_unraised_exception
     with_context('errors_enabled' => true) do |test_context|
       ScoutApm::ErrorService.capture(FakeError.new("Whoops"))
 
       records = test_context.error_buffer.get_and_reset_error_records
       assert_equal 1, records.length
-      refute_nil records[0].trace
       refute_empty records[0].trace
     end
   end
@@ -53,8 +44,7 @@ class ErrorServiceTest < Minitest::Test
   private
 
   def with_context(values)
-    config = make_fake_config({ 'errors_env_capture' => %w(REQUEST_METHOD) }.merge(values))
-    test_context = ScoutApm::AgentContext.new.tap { |c| c.config = config }
+    test_context = make_fake_context({ 'errors_env_capture' => %w(REQUEST_METHOD) }.merge(values))
     ScoutApm::Agent.instance.stub(:context, test_context) do
       yield test_context
     end
