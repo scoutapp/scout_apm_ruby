@@ -8,6 +8,7 @@
 - A forked child no longer reports metrics or errors that its parent had collected but not yet sent. Servers that refork workers from a worker (Puma `fork_worker`, Pitchfork) are not covered yet (#618)
 - The error service thread starts on the first captured error instead of at boot, and the async recording thread on the first request (#618)
 - Failing to create a thread (`ThreadError: can't alloc thread`) no longer aborts the agent's start. The agent logs a warning and tries again a minute later, and async recording falls back to recording inline (#618)
+- Report the app server as `puma` instead of `null` when Puma is started with `bin/rails server` (#618)
 - The startup report no longer loads `ActiveRecord::Base` while the app's initializers are still running, which made Rails ignore ActiveRecord settings made in an initializer, such as `config.active_record.encryption` keys and `filter_parameters` (#656)
 
 # 7.0.0
