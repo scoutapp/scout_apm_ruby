@@ -225,8 +225,12 @@ if defined?(Rails) && defined?(Rails::VERSION) && defined?(Rails::VERSION::MAJOR
         # can't detect the running app server until actual requests come in.
         app.middleware.use ScoutApm::Middleware
 
-        # Attempt to start right away, this will work best for preloading apps, Unicorn & Puma & similar
+        # Installs instruments now. Reporting starts per process, once the app
+        # has booted and the process does work, so a preloading master never
+        # runs agent threads, and the startup report can't load
+        # ActiveRecord::Base before the app's initializers run.
         ScoutApm::Agent.instance.install
+        app.config.after_initialize { ScoutApm::Agent.instance.context.booted! }
 
         if ScoutApm::Agent.instance.context.config.value("auto_instruments") &&
             ScoutApm::Agent.instance.should_load_instruments?
@@ -262,4 +266,5 @@ if defined?(Rails) && defined?(Rails::VERSION) && defined?(Rails::VERSION::MAJOR
   end
 else
   ScoutApm::Agent.instance.install
+  ScoutApm::Agent.instance.context.booted!
 end

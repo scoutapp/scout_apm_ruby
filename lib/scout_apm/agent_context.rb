@@ -13,6 +13,7 @@ module ScoutApm
       @logger = LoggerFactory.build_minimal_logger
       @process_start_time = Time.now
       @extensions = ScoutApm::Extensions::Config.new(self)
+      @fork_mutex = Mutex.new
     end
 
     def marshal_dump
@@ -22,6 +23,7 @@ module ScoutApm
     def marshal_load(*args)
       @logger = LoggerFactory.build_minimal_logger
       @process_start_time = Time.now
+      @fork_mutex = Mutex.new
     end
 
     #####################################
@@ -67,6 +69,14 @@ module ScoutApm
       logger.debug("Becoming Remote Agent (reporting to: #{host}:#{port})")
       @recorder = ScoutApm::Remote::Recorder.new(host, port, logger, @remote_token)
       @store = ScoutApm::FakeStore.new
+      @remote_client = true
+      @pid = Process.pid
+    end
+
+    # True in a process that reports through a remote server (a Resque job
+    # child) rather than on its own.
+    def remote_client?
+      @remote_client
     end
 
     def build_remote_server(bind, port)
@@ -101,6 +111,12 @@ module ScoutApm
 
     def shutting_down?
       @shutting_down
+    end
+
+    # True once the app has finished booting (Rails' after_initialize). The
+    # agent doesn't report before then.
+    def booted?
+      @booted
     end
 
     def installed?
@@ -150,6 +166,7 @@ module ScoutApm
     end
 
     def store
+      check_fork!
       return @store if @store
       self.store = ScoutApm::Store.new(self)
     end
@@ -159,7 +176,30 @@ module ScoutApm
     end
 
     def recorder
+      check_fork!
       @recorder ||= RecorderFactory.build(self)
+    end
+
+    # A forked child inherits the parent's unreported metrics, buffered
+    # errors, samplers (with the parent's CPU baseline) and recorder. Drop
+    # them the first time the child touches any of them, so the child reports
+    # only its own work.
+    def check_fork!
+      pid = Process.pid
+      return if @pid == pid
+
+      @fork_mutex.synchronize do
+        return if @pid == pid
+
+        if @pid
+          @store = nil
+          @recorder = nil
+          @error_buffer = nil
+          @request_histograms_by_time = nil
+          @transaction_time_consumed = nil
+        end
+        @pid = pid
+      end
     end
 
     def dev_trace_enabled?
@@ -171,6 +211,7 @@ module ScoutApm
     ###################
 
     def error_buffer
+      check_fork!
       @error_buffer ||= ScoutApm::ErrorService::ErrorBuffer.new(self)
     end
 
@@ -212,11 +253,16 @@ module ScoutApm
       @started = true
     end
 
+    def booted!
+      @booted = true
+    end
+
     def shutting_down!
       @shutting_down = true
     end
 
     def store=(store)
+      @pid = Process.pid
       @store = store
 
       # Installs the default samplers
@@ -257,7 +303,7 @@ module ScoutApm
     def self.build(context)
       if context.config.value("async_recording")
         context.logger.debug("Using asynchronous recording")
-        ScoutApm::BackgroundRecorder.new(context).start
+        ScoutApm::BackgroundRecorder.new(context)
       else
         context.logger.debug("Using synchronous recording")
         ScoutApm::SynchronousRecorder.new(context).start

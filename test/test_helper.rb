@@ -221,3 +221,80 @@ class FakeTrackedRequest
     req
   end
 end
+
+# Throwaway (non-singleton) agents for lifecycle tests. Include in a test
+# class; teardown stops any threads the agents started.
+module TestAgents
+  def setup
+    super
+    @test_agents = []
+    # No at_exit handlers, startup reports or periodic reporting from tests.
+    ScoutApm::Agent::ExitHandler.any_instance.stubs(:install)
+    ScoutApm::AppServerLoad.any_instance.stubs(:send_now)
+    ScoutApm::PeriodicWork.any_instance.stubs(:run)
+    ScoutApm::ErrorService::PeriodicWork.any_instance.stubs(:run)
+  end
+
+  def teardown
+    @test_agents.each { |agent| stop_test_agent(agent) }
+    # The base teardown stops the singleton's worker, not these agents'.
+    ScoutApm::Agent.unstub(:instance)
+    super
+  end
+
+  # Installed and booted, but not started, so arm doesn't reload the config
+  # from a file. Pass started = false to have arm install instruments.
+  def build_agent(overrides = {}, started = true)
+    agent = ScoutApm::Agent.new
+    overlays = [
+      FakeConfigOverlay.new({ 'monitor' => true }.merge(overrides)),
+      ScoutApm::Config::ConfigDefaults.new,
+      ScoutApm::Config::ConfigNull.new,
+    ]
+    agent.context.config = ScoutApm::Config.new(agent.context, overlays)
+    agent.context.installed!
+    agent.context.booted!
+    agent.context.started! if started
+    @test_agents << agent
+    agent
+  end
+
+  def stop_test_agent(agent)
+    %w(background_worker error_service_background_worker).each do |name|
+      worker = agent.instance_variable_get("@#{name}")
+      thread = agent.instance_variable_get("@#{name}_thread")
+      worker.stop if worker
+      next unless thread && thread.alive?
+      thread.wakeup rescue nil
+      thread.join(2)
+    end
+    recorder = agent.context.instance_variable_get(:@recorder)
+    recorder.stop if recorder.is_a?(ScoutApm::BackgroundRecorder)
+  end
+
+  def agent_threads(agent)
+    threads = [
+      agent.instance_variable_get(:@background_worker_thread),
+      agent.instance_variable_get(:@error_service_background_worker_thread),
+    ]
+    recorder = agent.context.instance_variable_get(:@recorder)
+    threads << recorder.thread if recorder.is_a?(ScoutApm::BackgroundRecorder)
+    threads.compact.select(&:alive?)
+  end
+
+  # Records a web request through the agent's recorder, as an instrumented
+  # controller action would.
+  def record_web_request(agent, name = "users/index")
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    req = ScoutApm::RequestManager.lookup
+    req.start_layer(ScoutApm::Layer.new("Controller", name))
+    req.stop_layer
+    req
+  end
+
+  def metric_names(store)
+    store.instance_variable_get(:@reporting_periods).values.flat_map { |rp|
+      rp.metric_set.metrics.keys.map(&:metric_name)
+    }
+  end
+end

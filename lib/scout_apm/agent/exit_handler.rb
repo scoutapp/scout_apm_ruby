@@ -32,8 +32,10 @@ module ScoutApm
       # (2) Stores metrics locally (forcing current-minute metrics to be written)
       # It does not attempt to actually report metrics.
       def shutdown
+        # A forked child inherits this handler, but only the process that
+        # started reporting has a worker to stop and metrics to save.
+        return unless ::ScoutApm::Agent.instance.reporting?
         logger.info "Shutting down ScoutApm"
-        return if !context.started?
         context.shutting_down!
         ::ScoutApm::Agent.instance.stop_background_worker
       end

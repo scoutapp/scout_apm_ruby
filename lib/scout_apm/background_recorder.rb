@@ -12,25 +12,44 @@ module ScoutApm
     def initialize(context)
       @context = context
       @queue = Queue.new
+      @mutex = Mutex.new
     end
 
     def logger
       context.logger
     end
 
+    # Returns self, or nil when the thread can't be created.
     def start
-      logger.info("Starting BackgroundRecorder")
-      @thread = Thread.new(&method(:thread_func))
+      @mutex.synchronize do
+        unless running?
+          logger.info("Starting BackgroundRecorder")
+          @thread = Thread.new(&method(:thread_func))
+        end
+      end
       self
+    rescue ThreadError => e
+      logger.debug("Couldn't start the BackgroundRecorder thread, recording inline: #{e.message}")
+      nil
     end
 
     def stop
-      @thread.kill
+      @thread.kill if @thread
     end
 
+    def running?
+      @thread && @thread.alive?
+    end
+
+    # The thread starts on the first real request (one with a Controller or
+    # Job layer). Anything else, such as database calls while a preloading
+    # master boots, is recorded inline until then.
     def record!(request)
-      start unless @thread.alive?
-      @queue.push(request)
+      if running? || (request.real_request? && start)
+        @queue.push(request)
+      else
+        request.record!
+      end
     end
 
     def thread_func

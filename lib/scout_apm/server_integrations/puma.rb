@@ -59,7 +59,7 @@ module ScoutApm
             # Puma < 7 uses a raw block
             Proc.new do
               logger.info "Installing Puma worker loop."
-              ScoutApm::Agent.instance.start_background_worker
+              ScoutApm::Agent.instance.start
             end
           else
             # Puma >= 7 uses the structured hook format:
@@ -67,7 +67,7 @@ module ScoutApm
             {
               block: Proc.new {
                 logger.info "Installing Puma worker loop."
-                ScoutApm::Agent.instance.start_background_worker
+                ScoutApm::Agent.instance.start
               },
               id: nil,
               cluster_only: false

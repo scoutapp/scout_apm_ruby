@@ -1,5 +1,210 @@
 require 'test_helper'
 
 class AgentTest < Minitest::Test
-  # XXX: Write tests around agent startup sequence
+  include TestAgents
+
+  #############
+  #  install  #
+  #############
+
+  def test_install_arms_the_agent_without_threads_or_network_calls
+    agent = build_agent({ 'async_recording' => true }, false)
+    agent.context.instance_variable_set(:@installed, false)
+    ScoutApm::Config.stubs(:with_file).returns(agent.context.config)
+    ScoutApm::Agent::Preconditions.any_instance.stubs(:check?).returns(true)
+    agent.instrument_manager.stubs(:install!)
+    agent.stubs(:install_background_job_integrations)
+    agent.stubs(:install_app_server_integration)
+    ScoutApm::Reporter.expects(:new).never
+    Thread.expects(:new).never
+
+    agent.install
+
+    assert agent.context.started?
+    refute agent.background_worker_running?
+    assert_nil agent.context.recorder.thread
+  end
+
+  #######################
+  #  ensure_reporting   #
+  #######################
+
+  def test_ensure_reporting_starts_one_worker_for_concurrent_callers
+    agent = build_agent
+    ScoutApm::PeriodicWork.expects(:new).once.returns(stub(:run => nil))
+
+    results = 10.times.map { Thread.new { agent.ensure_reporting } }.map(&:value)
+
+    assert results.all?
+    assert agent.background_worker_running?
+    assert agent.reporting?
+  end
+
+  def test_ensure_reporting_is_idempotent
+    agent = build_agent
+    ScoutApm::PeriodicWork.expects(:new).once.returns(stub(:run => nil))
+
+    assert agent.ensure_reporting
+    assert agent.ensure_reporting
+  end
+
+  def test_ensure_reporting_sends_the_startup_report_once
+    agent = build_agent
+    sends = Queue.new
+    agent.define_singleton_method(:send_startup_report) { sends << :sent }
+
+    agent.ensure_reporting
+    wait_until { sends.size > 0 }
+    stop_test_agent(agent) # the worker stops; start another
+    assert agent.ensure_reporting
+    sleep 0.1
+
+    assert_equal 1, sends.size
+  end
+
+  def test_ensure_reporting_does_nothing_when_monitoring_is_off
+    agent = build_agent('monitor' => false)
+    Thread.expects(:new).never
+
+    refute agent.ensure_reporting
+  end
+
+  def test_ensure_reporting_waits_for_the_app_to_boot
+    agent = build_agent
+    agent.context.instance_variable_set(:@booted, nil)
+    Thread.expects(:new).never
+
+    refute agent.ensure_reporting
+  end
+
+  def test_ensure_reporting_does_nothing_in_a_remote_client
+    agent = build_agent
+    agent.context.become_remote_client!("127.0.0.1", 7721)
+    Thread.expects(:new).never
+
+    refute agent.ensure_reporting
+  end
+
+  def test_ensure_reporting_arms_an_agent_that_is_not_started
+    agent = build_agent({}, false)
+    agent.instrument_manager.expects(:install!)
+
+    assert agent.ensure_reporting
+    assert agent.context.started?
+  end
+
+  def test_start_reports_from_this_process
+    agent = build_agent
+
+    agent.start
+
+    assert agent.reporting?
+    assert agent.background_worker_running?
+    refute agent.error_service_background_worker_running?
+  end
+
+  ####################
+  #  ThreadError     #
+  ####################
+
+  def test_thread_alloc_failure_is_logged_once_and_retried_after_a_delay
+    agent = build_agent
+    logger = stub_everything
+    agent.context.stubs(:logger).returns(logger)
+    logger.expects(:warn).once
+    Thread.expects(:new).twice.raises(ThreadError.new("can't alloc thread"))
+
+    refute agent.ensure_reporting # must not raise
+    refute agent.ensure_reporting # within the delay: no attempt
+    refute agent.background_worker_running?
+
+    later = Time.now + 61
+    Time.stubs(:now).returns(later)
+    refute agent.ensure_reporting # retried, logged at debug
+  end
+
+  def test_error_service_worker_survives_thread_alloc_failure
+    agent = build_agent('errors_enabled' => true)
+    Thread.stubs(:new).raises(ThreadError.new("can't alloc thread"))
+
+    refute agent.ensure_error_reporting
+    refute agent.error_service_background_worker_running?
+  end
+
+  ##################
+  #  Error worker  #
+  ##################
+
+  def test_capturing_an_error_starts_the_error_worker_once
+    agent = build_agent('errors_enabled' => true)
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    ScoutApm::ErrorService::PeriodicWork.expects(:new).once.returns(stub(:run => nil))
+
+    2.times { agent.context.error_buffer.capture(StandardError.new("boom"), {}) }
+
+    assert agent.error_service_background_worker_running?
+    refute agent.background_worker_running?
+  end
+
+  def test_capturing_an_error_with_errors_disabled_starts_nothing
+    agent = build_agent('errors_enabled' => false)
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    Thread.expects(:new).never
+
+    agent.context.error_buffer.capture(StandardError.new("boom"), {})
+  end
+
+  ################
+  #  Middleware  #
+  ################
+
+  def test_middleware_ensures_reporting_on_every_call
+    agent = build_agent
+    agent.ensure_reporting # reporting when the middleware is built
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    middleware = ScoutApm::Middleware.new(lambda { |env| [200, {}, ["ok"]] })
+    agent.expects(:ensure_reporting).twice
+
+    2.times { assert_equal 200, middleware.call({}).first }
+  end
+
+  def test_middleware_serves_the_request_when_reporting_raises
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.stubs(:ensure_reporting).raises("boom")
+
+    assert_equal 200, ScoutApm::Middleware.new(lambda { |env| [200, {}, []] }).call({}).first
+  end
+
+  #################
+  #  ExitHandler  #
+  #################
+
+  def test_exit_handler_does_nothing_unless_this_process_reports
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.expects(:stop_background_worker).never
+
+    ScoutApm::Agent::ExitHandler.new(agent.context).send(:shutdown)
+
+    refute agent.context.shutting_down?
+  end
+
+  def test_exit_handler_stops_the_worker_in_the_reporting_process
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.ensure_reporting
+    agent.expects(:stop_background_worker)
+
+    ScoutApm::Agent::ExitHandler.new(agent.context).send(:shutdown)
+
+    assert agent.context.shutting_down?
+  end
+
+  private
+
+  def wait_until(timeout = 2)
+    deadline = Time.now + timeout
+    sleep 0.01 until yield || Time.now > deadline
+  end
 end

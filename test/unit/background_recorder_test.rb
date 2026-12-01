@@ -1,0 +1,44 @@
+require 'test_helper'
+
+class BackgroundRecorderTest < Minitest::Test
+  def setup
+    super
+    @recorder = ScoutApm::BackgroundRecorder.new(make_fake_context({}))
+  end
+
+  def teardown
+    @recorder.stop
+    super
+  end
+
+  def test_records_a_request_that_is_not_real_inline
+    request = stub(:real_request? => false)
+    request.expects(:record!)
+    Thread.expects(:new).never
+
+    @recorder.record!(request)
+
+    assert_nil @recorder.thread
+  end
+
+  def test_a_real_request_starts_the_thread
+    recorded = Queue.new
+    request = stub(:real_request? => true)
+    request.stubs(:record!).with { recorded << :done; true }
+
+    @recorder.record!(request)
+
+    assert @recorder.running?
+    assert_equal :done, recorded.pop
+  end
+
+  def test_records_inline_when_the_thread_cannot_be_created
+    request = stub(:real_request? => true)
+    request.expects(:record!)
+    Thread.stubs(:new).raises(ThreadError.new("can't alloc thread"))
+
+    @recorder.record!(request) # must not raise
+
+    refute @recorder.running?
+  end
+end

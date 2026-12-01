@@ -73,4 +73,49 @@ class AgentContextTest < Minitest::Test
     context.start_remote_server!("127.0.0.1", 7721)
     context.start_remote_server!("127.0.0.1", 7721)
   end
+  ##############
+  #  Forking   #
+  ##############
+
+  def test_a_forked_child_drops_the_parents_store_recorder_and_errors
+    context = make_fake_context('errors_enabled' => true)
+    store, recorder, buffer = context.store, context.recorder, context.error_buffer
+    histograms, consumed = context.request_histograms_by_time, context.transaction_time_consumed
+
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+
+    refute_same store, context.store
+    refute_same recorder, context.recorder
+    refute_same buffer, context.error_buffer
+    refute_same histograms, context.request_histograms_by_time
+    refute_same consumed, context.transaction_time_consumed
+  end
+
+  def test_the_same_process_keeps_its_store
+    context = make_fake_context({})
+    store = context.store
+
+    assert_same store, context.store
+  end
+
+  def test_a_remote_client_keeps_its_fake_store_and_remote_recorder
+    context = make_fake_context({})
+    context.store # set up in the parent
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+
+    context.become_remote_client!("127.0.0.1", 7721)
+
+    assert context.remote_client?
+    assert_kind_of ScoutApm::FakeStore, context.store
+    assert_kind_of ScoutApm::Remote::Recorder, context.recorder
+  end
+
+  def test_async_recorder_has_no_thread_until_the_first_request
+    context = make_fake_context('async_recording' => true)
+
+    assert_kind_of ScoutApm::BackgroundRecorder, context.recorder
+    assert_nil context.recorder.thread
+  end
 end

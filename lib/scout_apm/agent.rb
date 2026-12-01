@@ -25,6 +25,7 @@ module ScoutApm
     def initialize(options = {})
       @options = options
       @context = ScoutApm::AgentContext.new
+      @reporting_mutex = Mutex.new
     end
 
     def logger
@@ -51,39 +52,87 @@ module ScoutApm
 
       @preconditions = ScoutApm::Agent::Preconditions.new
       if @preconditions.check?(context) || force
-        start
+        arm
       end
     end
 
-    # Unconditionally starts the agent. This includes verifying instruments are
-    # installed, and starting the background worker.
+    # Readies the agent to record: instruments installed, started. Creates no
+    # threads and makes no network calls, so it is safe in a process that will
+    # fork (a preloading app server's master). Reporting starts later, per
+    # process, through +ensure_reporting+.
     #
     # The monitor precondition is checked explicitly, and we will *never* start with monitor = false
-    #
-    # This does not attempt to start twice
-    def start(opts={})
+    def arm
       return unless context.config.value('monitor')
 
-      if context.started?
-        start_background_worker unless background_worker_running?
-        start_error_service_background_worker unless error_service_background_worker_running?
-        return
-      end
-
       install unless context.installed?
+      return if context.started?
 
       instrument_manager.install! if should_load_instruments?
 
       context.started!
-
-      log_environment
-
-      # Save it into a variable to prevent it from ever running twice
-      @app_server_load ||= AppServerLoad.new(context).run
-
-      start_background_worker
-      start_error_service_background_worker
     end
+
+    # Starts reporting from this process now. Called from app server and job
+    # framework hooks that run in the process doing the work.
+    def start(_opts={})
+      arm
+      ensure_reporting
+    end
+
+    # Waits this long before trying again to create a thread that failed.
+    THREAD_RETRY_DELAY = 60
+
+    # Starts the metrics worker in this process unless it is already running.
+    # Called on the first recorded request or job, by the middleware and by
+    # +start+. A process that never does any work (a preloading master) never
+    # reports, and a forked child starts its own worker on its first work.
+    def ensure_reporting
+      return true if reporting? && background_worker_running?
+      return false unless context.config.value('monitor')
+
+      @reporting_mutex.synchronize do
+        return true if reporting? && background_worker_running?
+        return false unless may_start_threads?
+
+        arm
+        return false unless context.started?
+        context.check_fork!
+
+        return false unless background_worker_running? || start_background_worker(true, !@startup_report_sent)
+
+        # A child forked from this process inherits these, so it doesn't send
+        # another startup report.
+        @startup_report_sent = true
+        @reporting_pid = Process.pid
+        true
+      end
+    end
+
+    # Starts the error service worker once an error is captured.
+    def ensure_error_reporting
+      return true if error_service_background_worker_running?
+      return false unless context.config.value('monitor')
+
+      @reporting_mutex.synchronize do
+        return true if error_service_background_worker_running?
+        may_start_threads? && start_error_service_background_worker
+      end
+    end
+
+    # True in the process whose metrics worker this agent started.
+    def reporting?
+      @reporting_pid == Process.pid
+    end
+
+    # A Resque job child reports through its parent, the app must have
+    # finished booting (so the startup report doesn't load app code early),
+    # and a thread that just failed to start isn't retried straight away.
+    def may_start_threads?
+      return false if context.remote_client? || !context.booted? || context.shutting_down?
+      !(@thread_retry_at && Time.now < @thread_retry_at)
+    end
+    private :may_start_threads?
 
     def instrument_manager
       @instrument_manager ||= ScoutApm::InstrumentManager.new(context)
@@ -124,15 +173,6 @@ module ScoutApm
       @options[:force]
     end
 
-    # The worker thread will automatically start UNLESS:
-    # * A supported application server isn't detected (example: running via Rails console)
-    # * A supported application server is detected, but it forks. In this case,
-    #   the agent is started in the forked process.
-    def start_background_worker?
-      return true if force?
-      return !context.environment.forking?
-    end
-
     # monitor is the key configuration here. If it is true, then we want the
     # instruments. If it is false, we mostly don't want them, unless you're
     # asking for devtrace (ie. not reporting to apm servers as a real app, but
@@ -150,7 +190,7 @@ module ScoutApm
     # processes data, either saving it to disk or reporting to Scout.
     # => true if thread & worker got started
     # => false if it wasn't started (either due to already running, or other preconditions)
-    def start_background_worker(quiet=false)
+    def start_background_worker(quiet=false, startup_report=false)
       if !context.config.value('monitor')
         logger.debug "Not starting background worker as monitoring isn't enabled." unless quiet
         return false
@@ -168,28 +208,60 @@ module ScoutApm
 
       logger.info "Initializing worker thread."
 
-      ScoutApm::Agent::ExitHandler.new(context).install
+      # at_exit handlers survive fork, so a forked child already has this one.
+      unless @exit_handler_installed
+        ScoutApm::Agent::ExitHandler.new(context).install
+        @exit_handler_installed = true
+      end
 
       periodic_work = ScoutApm::PeriodicWork.new(context)
 
       @background_worker = ScoutApm::BackgroundWorker.new(context)
       @background_worker_thread = Thread.new do
+        # Sent from this thread rather than one of its own, so it is one fewer
+        # thread and stopping the worker waits for the send to finish.
+        send_startup_report if startup_report
         @background_worker.start {
           periodic_work.run
         }
       end
 
       return true
+    rescue ThreadError => e
+      thread_failed("background worker", e)
     end
+
+    # Sends the startup report (AppServerLoad). Runs once the app has booted
+    # and is doing work, so the app server can be detected again: under
+    # `bin/rails server` Puma can't be detected while the app boots.
+    def send_startup_report
+      context.environment.app_server_integration(true)
+      log_environment
+      AppServerLoad.new(context).send_now
+    rescue => e
+      logger.info("Failed Sending Application Startup Info - #{e.message}")
+    end
+    private :send_startup_report
+
+    def thread_failed(name, error)
+      @thread_retry_at = Time.now + THREAD_RETRY_DELAY
+      message = "Couldn't start the Scout #{name} thread, will retry in #{THREAD_RETRY_DELAY}s: #{error.message}"
+      @thread_failure_logged ? logger.debug(message) : logger.warn(message)
+      @thread_failure_logged = true
+      false
+    end
+    private :thread_failed
 
     def stop_background_worker
       if @background_worker
         logger.info("Stopping background worker")
         @background_worker.stop
         context.store.write_to_layaway(context.layaway, :force)
-        if @background_worker_thread.alive?
-          @background_worker_thread.wakeup
-          @background_worker_thread.join
+        # The thread is nil when it couldn't be created.
+        thread = @background_worker_thread
+        if thread && thread.alive? && thread != Thread.current
+          thread.wakeup
+          thread.join
         end
       end
     end
@@ -212,6 +284,9 @@ module ScoutApm
           periodic_work.run
         }
       end
+      true
+    rescue ThreadError => e
+      thread_failed("error service", e)
     end
 
     def error_service_background_worker_running?

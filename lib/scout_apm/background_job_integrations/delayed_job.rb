@@ -25,7 +25,7 @@ module ScoutApm
 
           callbacks do |lifecycle|
             lifecycle.around(:invoke_job) do |job, *args, &block|
-              ScoutApm::Agent.instance.start_background_worker unless ScoutApm::Agent.instance.background_worker_running?
+              ScoutApm::Agent.instance.start
 
               name = begin
                        case job.payload_object.class.to_s

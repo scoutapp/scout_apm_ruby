@@ -403,11 +403,9 @@ module ScoutApm
       @layer_finder ||= LayerConverters::FindLayerByType.new(self)
     end
 
-    # Ensure the background worker thread is up & running - a fallback if other
-    # detection doesn't achieve this at boot.
+    # Reporting starts in a process on its first recorded request or job.
     def ensure_background_worker
-      agent = ScoutApm::Agent.instance
-      agent.start
+      ScoutApm::Agent.instance.ensure_reporting
     rescue => e
       true
     end
