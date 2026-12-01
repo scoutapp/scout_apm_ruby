@@ -20,6 +20,28 @@ class ErrorBufferTest < Minitest::Test
     assert_equal 0, eb.count
   end
 
+  def test_drops_ignored_exceptions_when_errors_enabled
+    test_context = make_fake_context(
+      'errors_enabled' => true,
+      'errors_env_capture' => %w(),
+      'errors_ignored_exceptions' => %w(ErrorBufferTest::FakeError)
+    )
+    eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
+    eb.capture(ex, env)
+    assert_equal 0, eb.count
+  end
+
+  def test_drops_exceptions_ignored_by_callback
+    test_context = make_fake_context('errors_enabled' => true, 'errors_env_capture' => %w())
+    test_context.ignored_exceptions.add_callback { |e| e.message == "Ignore me" }
+    ScoutApm::Agent.instance.stub(:context, test_context) do
+      eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
+      eb.capture(ex("Ignore me"), env)
+      eb.capture(ex, env)
+      assert_equal 1, eb.count
+    end
+  end
+
   def test_drops_exceptions_by_default
     eb = ScoutApm::ErrorService::ErrorBuffer.new(context_with_default_config)
     eb.capture(ex, env)

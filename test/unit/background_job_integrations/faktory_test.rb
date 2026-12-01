@@ -4,6 +4,8 @@ require 'scout_apm/background_job_integrations/faktory'
 class FaktoryTest < Minitest::Test
   FaktoryMiddleware = ScoutApm::BackgroundJobIntegrations::FaktoryMiddleware
 
+  class IgnoredJobError < StandardError; end
+
   def test_middleware_call_job_exception_with_error_monitoring
     # Test that error buffer is called on exception
     fake_request = mock
@@ -120,6 +122,29 @@ class FaktoryTest < Minitest::Test
     assert_raises RuntimeError do
       FaktoryMiddleware.new.call(mock, job) do
         raise RuntimeError, "Job failed"
+      end
+    end
+
+    assert_equal 0, test_context.error_buffer.count
+  end
+
+  def test_middleware_call_job_exception_ignored_with_errors_enabled
+    # An exception on errors_ignored_exceptions leaves the buffer empty
+    fake_request = stub_everything
+    ScoutApm::RequestManager.stubs(:lookup).returns(fake_request)
+
+    test_context = make_fake_context(
+      'errors_enabled' => true,
+      'errors_env_capture' => %w(),
+      'errors_ignored_exceptions' => %w(FaktoryTest::IgnoredJobError)
+    )
+    ScoutApm::Agent.instance.stubs(:context).returns(test_context)
+
+    job = { "queue" => "critical", "jobtype" => "TestJob", "enqueued_at" => Time.now.iso8601 }
+
+    assert_raises IgnoredJobError do
+      FaktoryMiddleware.new.call(mock, job) do
+        raise IgnoredJobError, "Job failed"
       end
     end
 

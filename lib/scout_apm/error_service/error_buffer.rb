@@ -12,10 +12,12 @@ module ScoutApm
         @mutex = Monitor.new
       end
 
-      # Drops the exception unless errors_enabled is set, so no caller can
-      # queue errors for shipping when error monitoring is off.
+      # Drops the exception unless errors_enabled is set, or when it matches
+      # errors_ignored_exceptions, so no caller can queue an error for
+      # shipping that the config says to skip.
       def capture(exception, env)
         return unless agent_context.config.value("errors_enabled")
+        return if agent_context.ignored_exceptions.ignored?(exception)
 
         context = ScoutApm::Context.current
 
