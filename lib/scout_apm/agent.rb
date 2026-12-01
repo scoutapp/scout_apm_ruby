@@ -101,7 +101,7 @@ module ScoutApm
 
         # A child forked from a reporting process inherits @reporting_pid, so
         # it doesn't send another startup report.
-        return false unless background_worker_running? || start_background_worker(true, @reporting_pid.nil?)
+        return false unless background_worker_running? || start_metrics_worker(true, @reporting_pid.nil?)
 
         @reporting_pid = Process.pid
         true
@@ -185,11 +185,20 @@ module ScoutApm
     #  Background Worker Lifecycle  #
     #################################
 
+    # Kept for apps that call it from their own app server hooks (such as
+    # Puma's on_worker_boot), as older integrations did. Starts reporting from
+    # this process, startup report included, the same way the first request
+    # would. The arguments are ignored.
+    # => true if this process is reporting
+    def start_background_worker(_quiet=false, _startup_report=false)
+      ensure_reporting
+    end
+
     # Creates the worker thread. The worker thread is a loop that runs continuously. It sleeps for +Agent#period+ and when it wakes,
     # processes data, either saving it to disk or reporting to Scout.
     # => true if thread & worker got started
     # => false if it wasn't started (either due to already running, or other preconditions)
-    def start_background_worker(quiet=false, startup_report=false)
+    def start_metrics_worker(quiet, startup_report)
       if !context.config.value('monitor')
         logger.debug "Not starting background worker as monitoring isn't enabled." unless quiet
         return false
@@ -229,6 +238,8 @@ module ScoutApm
     rescue ThreadError => e
       thread_failed("background worker", e)
     end
+
+    private :start_metrics_worker
 
     # Sends the startup report (AppServerLoad). Runs once the app has booted
     # and is doing work, so the app server can be detected again: under

@@ -5,12 +5,13 @@ class PumaIntegrationTest < Minitest::Test
     super
     skip "Puma is loaded" if defined?(::Puma)
     Object.const_set(:Puma, Module.new)
+    @defined_puma = true
     ::Puma.const_set(:Launcher, Class.new)
     @puma = ScoutApm::ServerIntegrations::Puma.new(Logger.new(nil))
   end
 
   def teardown
-    Object.send(:remove_const, :Puma) if defined?(::Puma)
+    Object.send(:remove_const, :Puma) if @defined_puma
     super
   end
 

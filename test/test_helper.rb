@@ -110,6 +110,22 @@ def clean_fake_rails
   Kernel.send(:remove_const, "ActionController") if defined?(Kernel::ActionController)
 end
 
+# Points Rails.application at +app+, defining a bare Rails when it isn't loaded.
+def with_rails_application(app)
+  if defined?(::Rails)
+    ::Rails.stubs(:application).returns(app)
+    yield
+  else
+    Object.const_set(:Rails, Module.new)
+    ::Rails.define_singleton_method(:application) { app }
+    begin
+      yield
+    ensure
+      Object.send(:remove_const, :Rails)
+    end
+  end
+end
+
 def fake_sinatra
   Kernel.const_set("Sinatra", Module.new)
   s = Kernel.const_get("Sinatra")

@@ -114,10 +114,20 @@ module ScoutApm
     end
 
     # True once the app has finished booting (Rails' after_initialize). The
-    # agent doesn't report before then.
+    # agent doesn't report before then. A Rails app that finished initializing
+    # before the agent was installed (scout_apm required late) counts too.
     def booted?
-      @booted
+      @booted ||= rails_app_initialized?
     end
+
+    def rails_app_initialized?
+      return false unless defined?(::Rails) && ::Rails.respond_to?(:application)
+      app = ::Rails.application
+      !!(app && app.respond_to?(:initialized?) && app.initialized?)
+    rescue
+      false
+    end
+    private :rails_app_initialized?
 
     def installed?
       @installed
@@ -165,10 +175,12 @@ module ScoutApm
       @transaction_time_consumed ||= ScoutApm::TransactionTimeConsumed.new
     end
 
+    # Built under the fork mutex, so concurrent first requests (in a new
+    # process, or right after a fork) can't each build one and leave one
+    # request's metrics in a store that is never reported.
     def store
       check_fork!
-      return @store if @store
-      self.store = ScoutApm::Store.new(self)
+      @store || @fork_mutex.synchronize { @store || (self.store = ScoutApm::Store.new(self)) }
     end
 
     def layaway
@@ -212,7 +224,7 @@ module ScoutApm
 
     def error_buffer
       check_fork!
-      @error_buffer ||= ScoutApm::ErrorService::ErrorBuffer.new(self)
+      @error_buffer || @fork_mutex.synchronize { @error_buffer ||= ScoutApm::ErrorService::ErrorBuffer.new(self) }
     end
 
     def ignored_exceptions

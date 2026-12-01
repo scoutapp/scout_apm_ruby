@@ -93,6 +93,42 @@ class AgentTest < Minitest::Test
     assert agent.context.started?
   end
 
+  def test_ensure_reporting_starts_when_scout_was_installed_after_rails_initialized
+    agent = build_agent
+    agent.context.instance_variable_set(:@booted, nil)
+
+    with_rails_application(stub(:initialized? => true)) do
+      assert agent.ensure_reporting
+    end
+  end
+
+  def test_rack_install_marks_the_app_booted
+    agent = build_agent
+    agent.context.instance_variable_set(:@booted, nil)
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    Thread.expects(:new).never
+
+    ScoutApm::Rack.install!
+
+    assert agent.context.booted?
+  end
+
+  # Apps that start the worker from their own hook, as older Puma
+  # integrations did with on_worker_boot.
+  def test_start_background_worker_reports_with_one_startup_report
+    agent = build_agent
+    sends = Queue.new
+    agent.define_singleton_method(:send_startup_report) { sends << :sent }
+
+    assert agent.start_background_worker
+    assert agent.reporting?
+    wait_until { sends.size > 0 }
+    assert agent.start_background_worker
+    sleep 0.1
+
+    assert_equal 1, sends.size
+  end
+
   def test_start_reports_from_this_process
     agent = build_agent
 

@@ -74,6 +74,28 @@ class AgentContextTest < Minitest::Test
     context.start_remote_server!("127.0.0.1", 7721)
   end
   ##############
+  #  Booting   #
+  ##############
+
+  def test_not_booted_while_the_rails_app_initializes
+    context = ScoutApm::AgentContext.new
+
+    with_rails_application(stub(:initialized? => false)) do
+      refute context.booted?
+    end
+  end
+
+  # scout_apm required, or installed by hand, after Rails finished
+  # initializing: the Railtie's after_initialize never runs.
+  def test_booted_once_the_rails_app_has_initialized
+    context = ScoutApm::AgentContext.new
+
+    with_rails_application(stub(:initialized? => true)) do
+      assert context.booted?
+    end
+  end
+
+  ##############
   #  Forking   #
   ##############
 
@@ -110,6 +132,34 @@ class AgentContextTest < Minitest::Test
     assert context.remote_client?
     assert_kind_of ScoutApm::FakeStore, context.store
     assert_kind_of ScoutApm::Remote::Recorder, context.recorder
+  end
+
+  # Two first requests racing after a fork must record into the same store,
+  # or one request's metrics land in a store that is never reported.
+  def test_concurrent_first_callers_after_a_fork_share_one_store
+    context = make_fake_context({})
+    context.store
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    store = ScoutApm::Store.new(context)
+    ScoutApm::Store.expects(:new).once.with { |_| sleep 0.05; true }.returns(store)
+
+    stores = 2.times.map { Thread.new { context.store } }.map(&:value)
+
+    assert_same stores[0], stores[1]
+  end
+
+  def test_concurrent_first_callers_after_a_fork_share_one_error_buffer
+    context = make_fake_context('errors_enabled' => true)
+    context.error_buffer
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    buffer = ScoutApm::ErrorService::ErrorBuffer.new(context)
+    ScoutApm::ErrorService::ErrorBuffer.expects(:new).once.with { |_| sleep 0.05; true }.returns(buffer)
+
+    buffers = 2.times.map { Thread.new { context.error_buffer } }.map(&:value)
+
+    assert_same buffers[0], buffers[1]
   end
 
   def test_async_recorder_has_no_thread_until_the_first_request
