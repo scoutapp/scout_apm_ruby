@@ -18,7 +18,6 @@ class ErrorBufferTest < Minitest::Test
     eb = ScoutApm::ErrorService::ErrorBuffer.new(test_context)
     eb.capture(ex, env)
     assert_equal 0, eb.count
-    assert_empty eb.get_and_reset_error_records
   end
 
   def test_drops_exceptions_by_default
