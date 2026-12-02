@@ -299,4 +299,79 @@ class AgentTest < Minitest::Test
 
     assert agent.context.shutting_down?
   end
+
+  # A child forked from a reporting process inherits its handler and store.
+  def test_exit_handler_does_nothing_in_a_child_that_recorded_nothing
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.ensure_reporting
+    agent.context.store
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    agent.expects(:stop_background_worker).never
+
+    ScoutApm::Agent::ExitHandler.new(agent.context).send(:on_exit)
+  end
+
+  # Recorded inline because the worker's thread couldn't be created.
+  def test_exit_handler_saves_what_a_process_that_isnt_reporting_recorded
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    Thread.expects(:new).raises(ThreadError.new("can't alloc thread"))
+    refute agent.ensure_reporting
+    agent.context.store.track_one!("Controller", "users/index", 1)
+    agent.context.store.expects(:write_to_layaway)
+
+    ScoutApm::Agent::ExitHandler.new(agent.context).send(:on_exit)
+
+    assert agent.context.shutting_down?
+  end
+
+  def test_the_startup_report_is_skipped_once_the_process_is_exiting
+    agent = build_agent
+    agent.context.shutting_down!
+    ScoutApm::AppServerLoad.expects(:new).never
+
+    agent.send(:send_startup_report)
+  end
+
+  # The worker may be in the middle of a report to Scout.
+  def test_stopping_waits_a_bounded_time_for_the_worker
+    agent = build_agent
+    release = Queue.new
+    agent.define_singleton_method(:send_startup_report) { release.pop }
+    agent.ensure_reporting
+    thread = agent.instance_variable_get(:@background_worker_thread)
+    thread.expects(:join).with(ScoutApm::Agent::STOP_TIMEOUT)
+
+    agent.stop_background_worker
+  ensure
+    thread.unstub(:join) if thread
+    release << :go if release
+  end
+
+  # A request inside ensure_reporting, about to create the worker, when the
+  # process starts exiting.
+  def test_no_worker_outlives_a_stop_that_races_a_start
+    agent = build_agent
+    inside, release = Queue.new, Queue.new
+    start_metrics_worker = agent.method(:start_metrics_worker)
+    agent.define_singleton_method(:start_metrics_worker) do |*args|
+      inside << true
+      release.pop
+      start_metrics_worker.call(*args)
+    end
+
+    starter = Thread.new { agent.ensure_reporting }
+    inside.pop
+    stopper = Thread.new { agent.shutdown }
+    sleep 0.05
+    assert stopper.alive?, "stopping should wait for the start in progress"
+
+    release << true
+    starter.join
+    stopper.join
+
+    refute agent.background_worker_running?
+  end
 end

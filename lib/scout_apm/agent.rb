@@ -258,6 +258,9 @@ module ScoutApm
     # and is doing work, so the app server can be detected again: under
     # `bin/rails server` Puma can't be detected while the app boots.
     def send_startup_report
+      # Not worth holding up the exit for.
+      return if context.shutting_down?
+
       context.environment.app_server_integration(true)
       log_environment
       AppServerLoad.new(context).send_now
@@ -278,6 +281,18 @@ module ScoutApm
     end
     private :thread_failed
 
+    # Stops reporting for good. Marked under the reporting mutex, so a
+    # request inside +ensure_reporting+ either finishes starting its worker
+    # before this stops it, or sees the shutdown and starts none.
+    def shutdown
+      @reporting_mutex.synchronize { context.shutting_down! }
+      stop_background_worker
+    end
+
+    # How long stopping waits for the worker thread to finish what it is
+    # doing, such as a report to Scout. The metrics are saved before.
+    STOP_TIMEOUT = 3
+
     def stop_background_worker
       if @background_worker
         logger.info("Stopping background worker")
@@ -287,7 +302,7 @@ module ScoutApm
         thread = @background_worker_thread
         if thread && thread.alive? && thread != Thread.current
           thread.wakeup
-          thread.join
+          thread.join(STOP_TIMEOUT)
         end
       end
     end

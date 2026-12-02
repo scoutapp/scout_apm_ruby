@@ -232,6 +232,12 @@ module ScoutApm
       end
     end
 
+    # True when this process built its store, so recorded something of its
+    # own, rather than still holding the one of a parent it forked from.
+    def own_store?
+      !!(@store && @pid == Process.pid && !remote_client?)
+    end
+
     # The request data a process collects and reports. Callers hold
     # @fork_mutex.
     def reset_process_state

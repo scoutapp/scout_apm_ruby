@@ -17,9 +17,10 @@ module ScoutApm
       private
 
       def on_exit
-        # A forked child inherits this handler, but only the process that
-        # started reporting has a worker to stop and metrics to save.
-        return unless ::ScoutApm::Agent.instance.reporting?
+        # A forked child inherits this handler, but has nothing to save
+        # unless it reports, or recorded something itself (inline, when its
+        # worker's thread couldn't be created).
+        return unless ::ScoutApm::Agent.instance.reporting? || context.own_store?
 
         logger.info "Shutting down Scout Agent"
         # MRI 1.9 bug drops exit codes.
@@ -39,8 +40,7 @@ module ScoutApm
       # It does not attempt to actually report metrics.
       def shutdown
         logger.info "Shutting down ScoutApm"
-        context.shutting_down!
-        ::ScoutApm::Agent.instance.stop_background_worker
+        ::ScoutApm::Agent.instance.shutdown
       end
 
       def exit_handler_supported?
