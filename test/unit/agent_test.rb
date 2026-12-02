@@ -224,8 +224,11 @@ class AgentTest < Minitest::Test
     agent = build_agent
     ScoutApm::Agent.stubs(:instance).returns(agent)
     agent.expects(:stop_background_worker).never
+    logger = stub_everything
+    agent.context.stubs(:logger).returns(logger)
+    logger.expects(:info).never
 
-    ScoutApm::Agent::ExitHandler.new(agent.context).send(:shutdown)
+    ScoutApm::Agent::ExitHandler.new(agent.context).send(:on_exit)
 
     refute agent.context.shutting_down?
   end
@@ -236,7 +239,7 @@ class AgentTest < Minitest::Test
     agent.ensure_reporting
     agent.expects(:stop_background_worker)
 
-    ScoutApm::Agent::ExitHandler.new(agent.context).send(:shutdown)
+    ScoutApm::Agent::ExitHandler.new(agent.context).send(:on_exit)
 
     assert agent.context.shutting_down?
   end

@@ -11,30 +11,33 @@ module ScoutApm
         logger.debug "Shutdown handler not supported" and return unless exit_handler_supported?
         logger.debug "Installing Shutdown Handler"
 
-        at_exit do
-          logger.info "Shutting down Scout Agent"
-          # MRI 1.9 bug drops exit codes.
-          # http://bugs.ruby-lang.org/issues/5218
-          if environment.ruby_19?
-            status = $!.status if $!.is_a?(SystemExit)
-            shutdown
-            exit status if status
-          else
-            shutdown
-          end
-        end
+        at_exit { on_exit }
       end
 
       private
+
+      def on_exit
+        # A forked child inherits this handler, but only the process that
+        # started reporting has a worker to stop and metrics to save.
+        return unless ::ScoutApm::Agent.instance.reporting?
+
+        logger.info "Shutting down Scout Agent"
+        # MRI 1.9 bug drops exit codes.
+        # http://bugs.ruby-lang.org/issues/5218
+        if environment.ruby_19?
+          status = $!.status if $!.is_a?(SystemExit)
+          shutdown
+          exit status if status
+        else
+          shutdown
+        end
+      end
 
       # Called via the at_exit handler, it:
       # (1) Stops the background worker
       # (2) Stores metrics locally (forcing current-minute metrics to be written)
       # It does not attempt to actually report metrics.
       def shutdown
-        # A forked child inherits this handler, but only the process that
-        # started reporting has a worker to stop and metrics to save.
-        return unless ::ScoutApm::Agent.instance.reporting?
         logger.info "Shutting down ScoutApm"
         context.shutting_down!
         ::ScoutApm::Agent.instance.stop_background_worker
