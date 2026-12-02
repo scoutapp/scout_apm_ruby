@@ -67,10 +67,15 @@ module ScoutApm
       # configured one if that was in use.
       port = @remote_server.port if @remote_server && @remote_server.port
       logger.debug("Becoming Remote Agent (reporting to: #{host}:#{port})")
-      @recorder = ScoutApm::Remote::Recorder.new(host, port, logger, @remote_token)
-      @store = ScoutApm::FakeStore.new
-      @remote_client = true
-      @pid = Process.pid
+      @fork_mutex.synchronize do
+        # Drop what the parent collected (its buffered errors, say), as
+        # check_fork! would, then report through the parent.
+        reset_process_state
+        @recorder = ScoutApm::Remote::Recorder.new(host, port, logger, @remote_token)
+        @store = ScoutApm::FakeStore.new
+        @remote_client = true
+        @pid = Process.pid
+      end
     end
 
     # True in a process that reports through a remote server (a Resque job
@@ -145,11 +150,17 @@ module ScoutApm
       @ignored_uris ||= ScoutApm::IgnoredUris.new(config.value('ignore'))
     end
 
+    # The getters of request data a process collects (these, +store+,
+    # +recorder+ and +error_buffer+) first drop what a forked child inherited
+    # (+check_fork!+).
+
     def slow_request_policy
+      check_fork!
       @slow_request_policy ||= ScoutApm::SlowRequestPolicy.new(self).tap{|p| p.add_default_policies }
     end
 
     def slow_job_policy
+      check_fork!
       @slow_job_policy ||= ScoutApm::SlowRequestPolicy.new(self).tap{|p| p.add_default_policies }
     end
 
@@ -157,21 +168,25 @@ module ScoutApm
     # significant = 1
     # insignificant = 0
     def auto_instruments_layer_histograms
+      check_fork!
       @auto_instruments_layer_histograms ||= ScoutApm::RequestHistograms.new
     end
 
     # Histogram of the cumulative requests since the start of the process
     def request_histograms
+      check_fork!
       @request_histograms ||= ScoutApm::RequestHistograms.new
     end
 
     # Histogram of the requests, distinct by reporting period (minute)
     # { StoreReportingPeriodTimestamp => RequestHistograms }
     def request_histograms_by_time
+      check_fork!
       @request_histograms_by_time ||= Hash.new { |h, k| h[k] = ScoutApm::RequestHistograms.new }
     end
 
     def transaction_time_consumed
+      check_fork!
       @transaction_time_consumed ||= ScoutApm::TransactionTimeConsumed.new
     end
 
@@ -195,9 +210,9 @@ module ScoutApm
     end
 
     # A forked child inherits the parent's unreported metrics, buffered
-    # errors, samplers (with the parent's CPU baseline) and recorder. Drop
-    # them the first time the child touches any of them, so the child reports
-    # only its own work.
+    # errors, samplers (with the parent's CPU baseline), histograms, slow
+    # request scores and recorder. Drop them the first time the child touches
+    # any of them, so the child reports only its own work.
     def check_fork!
       pid = Process.pid
       return if @pid == pid
@@ -205,16 +220,25 @@ module ScoutApm
       @fork_mutex.synchronize do
         return if @pid == pid
 
-        if @pid
-          @store = nil
-          @recorder = nil
-          @error_buffer = nil
-          @request_histograms_by_time = nil
-          @transaction_time_consumed = nil
-        end
+        reset_process_state if @pid
         @pid = pid
       end
     end
+
+    # The request data a process collects and reports. Callers hold
+    # @fork_mutex.
+    def reset_process_state
+      @store = nil
+      @recorder = nil
+      @error_buffer = nil
+      @request_histograms = nil
+      @request_histograms_by_time = nil
+      @auto_instruments_layer_histograms = nil
+      @transaction_time_consumed = nil
+      @slow_request_policy = nil
+      @slow_job_policy = nil
+    end
+    private :reset_process_state
 
     def dev_trace_enabled?
       config.value('dev_trace') && environment.env == "development"

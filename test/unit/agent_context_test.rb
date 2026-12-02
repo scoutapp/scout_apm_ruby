@@ -99,19 +99,23 @@ class AgentContextTest < Minitest::Test
   #  Forking   #
   ##############
 
-  def test_a_forked_child_drops_the_parents_store_recorder_and_errors
+  PER_PROCESS_STATE = [
+    :store, :recorder, :error_buffer, :request_histograms,
+    :request_histograms_by_time, :auto_instruments_layer_histograms,
+    :transaction_time_consumed, :slow_request_policy, :slow_job_policy,
+  ]
+
+  def test_a_forked_child_drops_everything_the_parent_collected
     context = make_fake_context('errors_enabled' => true)
-    store, recorder, buffer = context.store, context.recorder, context.error_buffer
-    histograms, consumed = context.request_histograms_by_time, context.transaction_time_consumed
+    parent = PER_PROCESS_STATE.map { |name| context.send(name) }
 
     child_pid = Process.pid + 1
     Process.stubs(:pid).returns(child_pid)
 
-    refute_same store, context.store
-    refute_same recorder, context.recorder
-    refute_same buffer, context.error_buffer
-    refute_same histograms, context.request_histograms_by_time
-    refute_same consumed, context.transaction_time_consumed
+    # Whichever getter the child touches first resets all of them.
+    PER_PROCESS_STATE.reverse.zip(parent.reverse).each do |name, inherited|
+      refute_same inherited, context.send(name), "#{name} was inherited"
+    end
   end
 
   def test_the_same_process_keeps_its_store
@@ -132,6 +136,19 @@ class AgentContextTest < Minitest::Test
     assert context.remote_client?
     assert_kind_of ScoutApm::FakeStore, context.store
     assert_kind_of ScoutApm::Remote::Recorder, context.recorder
+  end
+
+  def test_a_remote_client_drops_the_parents_errors
+    context = make_fake_context('errors_enabled' => true)
+    context.error_buffer.instance_variable_get(:@error_records) << :parent_error
+    histograms = context.request_histograms
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+
+    context.become_remote_client!("127.0.0.1", 7721)
+
+    assert_equal 0, context.error_buffer.count
+    refute_same histograms, context.request_histograms
   end
 
   # Two first requests racing after a fork must record into the same store,
