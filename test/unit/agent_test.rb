@@ -129,6 +129,10 @@ class AgentTest < Minitest::Test
     assert_equal 1, sends.size
   end
 
+  def test_start_background_worker_predicate_is_kept_and_always_true
+    assert_equal true, build_agent.start_background_worker?
+  end
+
   def test_start_reports_from_this_process
     agent = build_agent
 

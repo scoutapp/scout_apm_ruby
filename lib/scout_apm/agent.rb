@@ -194,6 +194,13 @@ module ScoutApm
       ensure_reporting
     end
 
+    # Kept for compatibility with apps that call it; the agent no longer uses
+    # it. Each process starts reporting lazily, so calling
+    # +start_background_worker+ is always safe.
+    def start_background_worker?
+      true
+    end
+
     # Creates the worker thread. The worker thread is a loop that runs continuously. It sleeps for +Agent#period+ and when it wakes,
     # processes data, either saving it to disk or reporting to Scout.
     # => true if thread & worker got started
