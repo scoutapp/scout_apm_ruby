@@ -125,6 +125,13 @@ module ScoutApm
       @booted ||= rails_app_initialized?
     end
 
+    # Agent threads start only once the app has booted, never while the
+    # process shuts down, and never in a Resque job child, which reports
+    # through its parent.
+    def may_start_threads?
+      !remote_client? && booted? && !shutting_down?
+    end
+
     def rails_app_initialized?
       return false unless defined?(::Rails) && ::Rails.respond_to?(:application)
       app = ::Rails.application

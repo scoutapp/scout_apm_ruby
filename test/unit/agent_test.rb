@@ -77,6 +77,16 @@ class AgentTest < Minitest::Test
     refute agent.ensure_reporting
   end
 
+  # The middleware calls this on every request, so it mustn't serialize them
+  # while reporting can't start.
+  def test_ensure_reporting_takes_no_lock_while_reporting_cannot_start
+    agent = build_agent
+    agent.context.instance_variable_set(:@booted, nil)
+    agent.instance_variable_get(:@reporting_mutex).expects(:synchronize).never
+
+    refute agent.ensure_reporting
+  end
+
   def test_ensure_reporting_does_nothing_in_a_remote_client
     agent = build_agent
     agent.context.become_remote_client!("127.0.0.1", 7721)
@@ -161,6 +171,26 @@ class AgentTest < Minitest::Test
     later = Time.now + 61
     Time.stubs(:now).returns(later)
     refute agent.ensure_reporting # retried, logged at debug
+  end
+
+  def test_a_failed_metrics_thread_does_not_hold_back_the_error_worker
+    agent = build_agent('errors_enabled' => true)
+    Thread.expects(:new).raises(ThreadError.new("can't alloc thread"))
+    refute agent.ensure_reporting
+
+    Thread.unstub(:new)
+    assert agent.ensure_error_reporting
+  end
+
+  def test_a_forked_child_does_not_wait_out_its_parents_thread_failure
+    agent = build_agent
+    Thread.expects(:new).raises(ThreadError.new("can't alloc thread"))
+    refute agent.ensure_reporting
+
+    Thread.unstub(:new)
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    assert agent.ensure_reporting
   end
 
   def test_error_service_worker_survives_thread_alloc_failure

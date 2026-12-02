@@ -19,16 +19,20 @@ module ScoutApm
       context.logger
     end
 
-    # Returns self, or nil when the thread can't be created.
+    # Returns self, or nil when the thread can't start now: under the same
+    # conditions as the agent's own threads (AgentContext#may_start_threads?),
+    # or when creating it just failed.
     def start
       @mutex.synchronize do
         unless running?
+          return nil unless context.may_start_threads? && !(@retry_at && Time.now < @retry_at)
           logger.info("Starting BackgroundRecorder")
           @thread = Thread.new(&method(:thread_func))
         end
       end
       self
     rescue ThreadError => e
+      @retry_at = Time.now + ScoutApm::Agent::THREAD_RETRY_DELAY
       logger.debug("Couldn't start the BackgroundRecorder thread, recording inline: #{e.message}")
       nil
     end

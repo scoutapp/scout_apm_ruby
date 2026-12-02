@@ -26,6 +26,7 @@ module ScoutApm
       @options = options
       @context = ScoutApm::AgentContext.new
       @reporting_mutex = Mutex.new
+      @thread_retry_at = {}
     end
 
     def logger
@@ -89,11 +90,13 @@ module ScoutApm
     # reports, and a forked child starts its own worker on its first work.
     def ensure_reporting
       return true if reporting? && background_worker_running?
-      return false unless context.config.value('monitor')
+      # Checked before taking the mutex too, so requests don't queue on it
+      # while reporting can't start.
+      return false unless context.config.value('monitor') && may_start_threads?(METRICS_WORKER)
 
       @reporting_mutex.synchronize do
         return true if reporting? && background_worker_running?
-        return false unless may_start_threads?
+        return false unless may_start_threads?(METRICS_WORKER)
 
         arm
         return false unless context.started?
@@ -115,7 +118,7 @@ module ScoutApm
 
       @reporting_mutex.synchronize do
         return true if error_service_background_worker_running?
-        may_start_threads? && start_error_service_background_worker
+        may_start_threads?(ERROR_WORKER) && start_error_service_background_worker
       end
     end
 
@@ -124,12 +127,15 @@ module ScoutApm
       @reporting_pid == Process.pid
     end
 
-    # A Resque job child reports through its parent, the app must have
-    # finished booting (so the startup report doesn't load app code early),
-    # and a thread that just failed to start isn't retried straight away.
-    def may_start_threads?
-      return false if context.remote_client? || !context.booted? || context.shutting_down?
-      !(@thread_retry_at && Time.now < @thread_retry_at)
+    METRICS_WORKER = "background worker".freeze
+    ERROR_WORKER = "error service".freeze
+
+    # See AgentContext#may_start_threads?. Also, a worker whose thread just
+    # failed to start in this process isn't retried straight away.
+    def may_start_threads?(worker)
+      return false unless context.may_start_threads?
+      pid, retry_at = @thread_retry_at[worker]
+      !(pid == Process.pid && Time.now < retry_at)
     end
     private :may_start_threads?
 
@@ -243,7 +249,7 @@ module ScoutApm
 
       return true
     rescue ThreadError => e
-      thread_failed("background worker", e)
+      thread_failed(METRICS_WORKER, e)
     end
 
     private :start_metrics_worker
@@ -261,9 +267,11 @@ module ScoutApm
     end
     private :send_startup_report
 
-    def thread_failed(name, error)
-      @thread_retry_at = Time.now + THREAD_RETRY_DELAY
-      message = "Couldn't start the Scout #{name} thread, will retry in #{THREAD_RETRY_DELAY}s: #{error.message}"
+    # Kept per worker and per process, so neither another worker nor a
+    # forked child waits out this failure.
+    def thread_failed(worker, error)
+      @thread_retry_at[worker] = [Process.pid, Time.now + THREAD_RETRY_DELAY]
+      message = "Couldn't start the Scout #{worker} thread, will retry in #{THREAD_RETRY_DELAY}s: #{error.message}"
       @thread_failure_logged ? logger.debug(message) : logger.warn(message)
       @thread_failure_logged = true
       false
@@ -304,7 +312,7 @@ module ScoutApm
       end
       true
     rescue ThreadError => e
-      thread_failed("error service", e)
+      thread_failed(ERROR_WORKER, e)
     end
 
     def error_service_background_worker_running?

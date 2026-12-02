@@ -3,7 +3,9 @@ require 'test_helper'
 class BackgroundRecorderTest < Minitest::Test
   def setup
     super
-    @recorder = ScoutApm::BackgroundRecorder.new(make_fake_context({}))
+    @context = make_fake_context({})
+    @context.booted!
+    @recorder = ScoutApm::BackgroundRecorder.new(@context)
   end
 
   def teardown
@@ -40,5 +42,32 @@ class BackgroundRecorderTest < Minitest::Test
     @recorder.record!(request) # must not raise
 
     refute @recorder.running?
+  end
+
+  def test_waits_before_trying_to_create_the_thread_again
+    request = stub(:real_request? => true)
+    request.expects(:record!).twice
+    Thread.expects(:new).once.raises(ThreadError.new("can't alloc thread"))
+
+    2.times { @recorder.record!(request) }
+  end
+
+  # A preloading master's warm-up request mustn't leave a thread to fork.
+  def test_records_inline_until_the_app_has_booted
+    @context.instance_variable_set(:@booted, nil)
+    request = stub(:real_request? => true)
+    request.expects(:record!)
+    Thread.expects(:new).never
+
+    @recorder.record!(request)
+  end
+
+  def test_records_inline_while_shutting_down
+    @context.shutting_down!
+    request = stub(:real_request? => true)
+    request.expects(:record!)
+    Thread.expects(:new).never
+
+    @recorder.record!(request)
   end
 end
