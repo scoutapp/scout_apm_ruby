@@ -102,7 +102,7 @@ class AgentContextTest < Minitest::Test
   PER_PROCESS_STATE = [
     :store, :recorder, :error_buffer, :request_histograms,
     :request_histograms_by_time, :auto_instruments_layer_histograms,
-    :transaction_time_consumed, :slow_request_policy, :slow_job_policy,
+    :transaction_time_consumed,
   ]
 
   def test_a_forked_child_drops_everything_the_parent_collected
@@ -116,6 +116,27 @@ class AgentContextTest < Minitest::Test
     PER_PROCESS_STATE.reverse.zip(parent.reverse).each do |name, inherited|
       refute_same inherited, context.send(name), "#{name} was inherited"
     end
+  end
+
+  # Added in an initializer, in a preloading master that forks its workers
+  # or a Resque parent that forks a child per job.
+  def test_a_forked_child_keeps_the_slow_policies_the_app_added
+    context = make_fake_context({})
+    context.slow_request_policy.add(TestPolicy.new)
+    context.slow_job_policy.add(TestPolicy.new)
+    request_policy, job_policy = context.slow_request_policy, context.slow_job_policy
+
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    context.check_fork!
+    assert_same request_policy, context.slow_request_policy
+    assert_same job_policy, context.slow_job_policy
+
+    Process.stubs(:pid).returns(child_pid + 1)
+    context.become_remote_client!("127.0.0.1", 7721)
+    assert_same request_policy, context.slow_request_policy
+    assert_same job_policy, context.slow_job_policy
+    assert_equal 5, context.slow_request_policy.policies.size
   end
 
   def test_the_same_process_keeps_its_store

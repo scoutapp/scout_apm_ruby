@@ -157,19 +157,19 @@ module ScoutApm
       @ignored_uris ||= ScoutApm::IgnoredUris.new(config.value('ignore'))
     end
 
-    # The getters of request data a process collects (these, +store+,
-    # +recorder+ and +error_buffer+) first drop what a forked child inherited
-    # (+check_fork!+).
-
+    # Kept across a fork, so policies an app adds while it boots apply in
+    # every forked worker. They read the per-process data below when called.
     def slow_request_policy
-      check_fork!
       @slow_request_policy ||= ScoutApm::SlowRequestPolicy.new(self).tap{|p| p.add_default_policies }
     end
 
     def slow_job_policy
-      check_fork!
       @slow_job_policy ||= ScoutApm::SlowRequestPolicy.new(self).tap{|p| p.add_default_policies }
     end
+
+    # The getters of request data a process collects (these, +store+,
+    # +recorder+ and +error_buffer+) first drop what a forked child inherited
+    # (+check_fork!+).
 
     # Maintains a Histogram of insignificant/significant autoinstrument layers.
     # significant = 1
@@ -217,9 +217,9 @@ module ScoutApm
     end
 
     # A forked child inherits the parent's unreported metrics, buffered
-    # errors, samplers (with the parent's CPU baseline), histograms, slow
-    # request scores and recorder. Drop them the first time the child touches
-    # any of them, so the child reports only its own work.
+    # errors, samplers (with the parent's CPU baseline), histograms, time
+    # consumed per endpoint and recorder. Drop them the first time the child
+    # touches any of them, so the child reports only its own work.
     def check_fork!
       pid = Process.pid
       return if @pid == pid
@@ -248,8 +248,6 @@ module ScoutApm
       @request_histograms_by_time = nil
       @auto_instruments_layer_histograms = nil
       @transaction_time_consumed = nil
-      @slow_request_policy = nil
-      @slow_job_policy = nil
     end
     private :reset_process_state
 
