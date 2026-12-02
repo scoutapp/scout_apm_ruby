@@ -85,9 +85,10 @@ module ScoutApm
     THREAD_RETRY_DELAY = 60
 
     # Starts the metrics worker in this process unless it is already running.
-    # Called on the first recorded request or job, by the middleware and by
-    # +start+. A process that never does any work (a preloading master) never
-    # reports, and a forked child starts its own worker on its first work.
+    # Called when a request or job starts and when one is recorded (by
+    # TrackedRequest), by the middleware, and by +start+. A process that never
+    # does any work (a preloading master) never reports, and a forked child
+    # starts its own worker on its first work.
     def ensure_reporting
       return true if reporting? && background_worker_running?
       # Checked before taking the mutex too, so requests don't queue on it
@@ -267,8 +268,9 @@ module ScoutApm
     def thread_failed(worker, error)
       @thread_retry_at[worker] = [Process.pid, Time.now + THREAD_RETRY_DELAY]
       message = "Couldn't start the Scout #{worker} thread, will retry in #{THREAD_RETRY_DELAY}s: #{error.message}"
-      @thread_failure_logged ? logger.debug(message) : logger.warn(message)
-      @thread_failure_logged = true
+      # Warned once per process; a forked child warns about its own.
+      @thread_failure_logged_pid == Process.pid ? logger.debug(message) : logger.warn(message)
+      @thread_failure_logged_pid = Process.pid
       false
     end
     private :thread_failed
@@ -281,21 +283,30 @@ module ScoutApm
       stop_background_worker
     end
 
-    # How long stopping waits for the worker thread to finish what it is
-    # doing, such as a report to Scout. The metrics are saved before.
-    STOP_TIMEOUT = 3
+    # Added to the reporting timeouts in +stop_timeout+.
+    STOP_TIMEOUT_MARGIN = 1
 
+    # How long stopping waits for the worker thread to finish what it is
+    # doing: long enough for one report to Scout to finish or time out. The
+    # metrics are saved before.
+    def stop_timeout
+      %w(connect_timeout write_timeout read_timeout).
+        map { |name| context.config.value(name) }.inject(:+) + STOP_TIMEOUT_MARGIN
+    end
+
+    # Also saves what a process recorded without a worker (inline, when the
+    # worker's thread couldn't be created).
     def stop_background_worker
-      if @background_worker
-        logger.info("Stopping background worker")
-        @background_worker.stop
-        context.store.write_to_layaway(context.layaway, :force)
-        # The thread is nil when it couldn't be created.
-        thread = @background_worker_thread
-        if thread && thread.alive? && thread != Thread.current
-          thread.wakeup
-          thread.join(STOP_TIMEOUT)
-        end
+      return unless @background_worker || context.own_store?
+
+      logger.info("Stopping background worker")
+      @background_worker.stop if @background_worker
+      context.store.write_to_layaway(context.layaway, :force)
+      # The thread is nil when it couldn't be created.
+      thread = @background_worker_thread
+      if thread && thread.alive? && thread != Thread.current
+        thread.wakeup
+        thread.join(stop_timeout)
       end
     end
 

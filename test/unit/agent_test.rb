@@ -215,6 +215,19 @@ class AgentTest < Minitest::Test
     refute agent.ensure_reporting # retried, logged at debug
   end
 
+  def test_a_forked_child_warns_about_its_own_thread_failure
+    agent = build_agent
+    logger = stub_everything
+    agent.context.stubs(:logger).returns(logger)
+    logger.expects(:warn).twice
+    Thread.stubs(:new).raises(ThreadError.new("can't alloc thread"))
+    refute agent.ensure_reporting
+
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    refute agent.ensure_reporting
+  end
+
   def test_a_failed_metrics_thread_does_not_hold_back_the_error_worker
     agent = build_agent('errors_enabled' => true)
     Thread.expects(:new).raises(ThreadError.new("can't alloc thread"))
@@ -377,12 +390,28 @@ class AgentTest < Minitest::Test
     agent.define_singleton_method(:send_startup_report) { release.pop }
     agent.ensure_reporting
     thread = agent.instance_variable_get(:@background_worker_thread)
-    thread.expects(:join).with(ScoutApm::Agent::STOP_TIMEOUT)
+    thread.expects(:join).with(agent.stop_timeout)
 
     agent.stop_background_worker
   ensure
     thread.unstub(:join) if thread
     release << :go if release
+  end
+
+  # Long enough for a report in progress to finish or time out.
+  def test_stopping_waits_up_to_one_reports_timeouts
+    assert_equal 16, build_agent.stop_timeout # 5s each, plus the margin
+    agent = build_agent('connect_timeout' => 1, 'write_timeout' => 2, 'read_timeout' => 3)
+    assert_equal 6 + ScoutApm::Agent::STOP_TIMEOUT_MARGIN, agent.stop_timeout
+  end
+
+  # Recorded inline because no worker was ever created.
+  def test_stopping_saves_what_was_recorded_without_a_worker
+    agent = build_agent
+    agent.context.store.track_one!("Controller", "users/index", 1)
+    agent.context.store.expects(:write_to_layaway).once
+
+    agent.stop_background_worker
   end
 
   # A request inside ensure_reporting, about to create the worker, when the

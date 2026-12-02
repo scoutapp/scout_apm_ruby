@@ -52,7 +52,8 @@ class BackgroundRecorderTest < Minitest::Test
     2.times { @recorder.record!(request) }
   end
 
-  # A preloading master's warm-up request mustn't leave a thread to fork.
+  # Nothing recorded while the app boots (in a preloading master, say)
+  # leaves a thread behind.
   def test_records_inline_until_the_app_has_booted
     @context.instance_variable_set(:@booted, nil)
     request = stub(:real_request? => true)

@@ -146,7 +146,10 @@ class Minitest::Test
   end
 
   def teardown
-    ScoutApm::Agent.instance.stop_background_worker
+    # Only a started worker: stopping also saves a store recorded without
+    # one, and tests may have mocked the singleton's context.
+    agent = ScoutApm::Agent.instance
+    agent.stop_background_worker if agent.instance_variable_get(:@background_worker)
     File.delete(DATA_FILE_PATH) if File.exist?(DATA_FILE_PATH)
   end
 
