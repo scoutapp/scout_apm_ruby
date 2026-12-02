@@ -9,25 +9,13 @@ class AppServerLoadTest < Minitest::Test
     base_file = File.expand_path("../tmp/fake_active_record_base.rb", __dir__)
     File.write(base_file, "module ActiveRecord; class Base; end; end\n$fake_active_record_base_loaded = true\n")
 
-    reader, writer = IO.pipe
-    pid = fork do
-      # exit! skips the test process's at_exit hooks (Minitest).
-      begin
-        reader.close
-        Object.send(:remove_const, :ActiveRecord) if defined?(::ActiveRecord)
-        Object.const_set(:ActiveRecord, Module.new)
-        ::ActiveRecord.autoload(:Base, base_file)
-        ScoutApm::AppServerLoad.new(ScoutApm::Agent.instance.context).data
-      rescue Exception
-      ensure
-        writer.write(Marshal.dump(!!$fake_active_record_base_loaded))
-        writer.close
-        exit!(0)
-      end
+    loaded = in_child do
+      Object.send(:remove_const, :ActiveRecord) if defined?(::ActiveRecord)
+      Object.const_set(:ActiveRecord, Module.new)
+      ::ActiveRecord.autoload(:Base, base_file)
+      ScoutApm::AppServerLoad.new(ScoutApm::Agent.instance.context).data
+      !!$fake_active_record_base_loaded
     end
-    writer.close
-    loaded = Marshal.load(reader.read)
-    Process.wait(pid)
 
     refute loaded, "AppServerLoad#data loaded ActiveRecord::Base"
   ensure

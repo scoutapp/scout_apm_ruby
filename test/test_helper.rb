@@ -178,6 +178,32 @@ class Minitest::Test
     ScoutApm::Agent.instance.context
   end
 
+  # Runs the block in a forked child and returns its result, which must
+  # survive Marshal. The child leaves with exit!, which skips the test
+  # process's at_exit hooks (Minitest). An exception in the child fails the
+  # test.
+  def in_child
+    reader, writer = IO.pipe
+    pid = Process.fork do
+      begin
+        reader.close
+        result = [:ok, yield]
+      rescue Exception => e
+        result = [:error, "#{e.class}: #{e.message}\n#{Array(e.backtrace).first(5).join("\n")}"]
+      ensure
+        writer.write(Marshal.dump(result))
+        writer.close
+        exit!(0)
+      end
+    end
+    writer.close
+    status, value = Marshal.load(reader.read)
+    reader.close
+    Process.wait(pid)
+    flunk("The forked child raised #{value}") if status == :error
+    value
+  end
+
   DATA_FILE_DIR = File.dirname(__FILE__) + '/tmp'
   DATA_FILE_PATH = "#{DATA_FILE_DIR}/scout_apm.db"
 end

@@ -1,8 +1,7 @@
 require 'test_helper'
 require 'active_support/core_ext/object/blank' # ScoutApm::Sampling uses blank?
 
-# Real forks. Each child reports its state to the test through a pipe and
-# leaves with exit!, which skips the test process's at_exit hooks (Minitest).
+# Real forks (in_child, in test_helper).
 class AgentForkTest < Minitest::Test
   include TestAgents
 
@@ -90,28 +89,6 @@ class AgentForkTest < Minitest::Test
   end
 
   private
-
-  def in_child
-    reader, writer = IO.pipe
-    pid = Process.fork do
-      begin
-        reader.close
-        result = yield
-      rescue Exception => e
-        result = { :error => "#{e.class}: #{e.message}\n#{e.backtrace.first(5).join("\n")}" }
-      ensure
-        writer.write(Marshal.dump(result))
-        writer.close
-        exit!(0)
-      end
-    end
-    writer.close
-    result = Marshal.load(reader.read)
-    reader.close
-    Process.wait(pid)
-    assert_nil result[:error]
-    result
-  end
 
   def cpu_sampler(store)
     store.instance_variable_get(:@samplers).find { |s| s.is_a?(ScoutApm::Instruments::Process::ProcessCpu) }
