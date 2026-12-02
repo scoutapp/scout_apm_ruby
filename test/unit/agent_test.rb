@@ -62,6 +62,32 @@ class AgentTest < Minitest::Test
     assert_equal 1, sends.size
   end
 
+  # A job with no startup hook can run for minutes; reporting shouldn't wait
+  # for it to finish.
+  def test_reporting_starts_when_the_first_request_or_job_starts
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.expects(:ensure_reporting).once.returns(true)
+
+    req = ScoutApm::RequestManager.lookup
+    req.start_layer(ScoutApm::Layer.new("Job", "LongJob"))
+    req.start_layer(ScoutApm::Layer.new("Controller", "nested"))
+  end
+
+  def test_a_request_starts_when_reporting_raises
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.stubs(:ensure_reporting).raises("boom")
+    logger = stub_everything
+    agent.context.stubs(:logger).returns(logger)
+    logger.expects(:debug).with { |message| message.include?("boom") }
+
+    req = ScoutApm::RequestManager.lookup
+    req.start_layer(ScoutApm::Layer.new("Controller", "users/index"))
+
+    assert req.real_request?
+  end
+
   def test_ensure_reporting_does_nothing_when_monitoring_is_off
     agent = build_agent('monitor' => false)
     Thread.expects(:new).never

@@ -20,7 +20,8 @@ class AgentForkTest < Minitest::Test
 
     child = in_child do
       record_request(agent)
-      wait_until { agent.background_worker_running? }
+      # Recorded on the recorder thread.
+      wait_until { metric_names(agent.context.store).include?("Controller/users/index") }
       {
         :reporting => agent.reporting?,
         :metrics_worker => agent.background_worker_running?,
