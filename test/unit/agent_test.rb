@@ -62,6 +62,22 @@ class AgentTest < Minitest::Test
     assert_equal 1, sends.size
   end
 
+  def test_a_forked_child_sends_its_own_startup_report
+    agent = build_agent
+    sends = Queue.new
+    agent.define_singleton_method(:send_startup_report) { sends << :sent }
+    agent.ensure_reporting
+    wait_until { sends.size > 0 }
+    stop_test_agent(agent) # threads don't survive a fork
+
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    assert agent.ensure_reporting
+    wait_until { sends.size > 1 }
+
+    assert_equal 2, sends.size
+  end
+
   # A job with no startup hook can run for minutes; reporting shouldn't wait
   # for it to finish.
   def test_reporting_starts_when_the_first_request_or_job_starts
@@ -225,6 +241,25 @@ class AgentTest < Minitest::Test
 
     refute agent.ensure_error_reporting
     refute agent.error_service_background_worker_running?
+  end
+
+  # Otherwise the buffered errors would wait for the next error.
+  def test_the_metrics_worker_retries_an_error_worker_that_failed_to_start
+    agent = build_agent('errors_enabled' => true)
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.ensure_reporting
+    worker = agent.instance_variable_get(:@background_worker)
+    wait_until { worker.instance_variable_get(:@task) }
+    Thread.expects(:new).raises(ThreadError.new("can't alloc thread"))
+    agent.context.error_buffer.capture(StandardError.new("boom"), {})
+    refute agent.error_service_background_worker_running?
+
+    Thread.unstub(:new)
+    later = Time.now + 61
+    Time.stubs(:now).returns(later)
+    worker.run_once
+
+    assert agent.error_service_background_worker_running?
   end
 
   ##################

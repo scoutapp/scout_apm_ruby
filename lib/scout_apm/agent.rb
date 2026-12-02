@@ -102,9 +102,7 @@ module ScoutApm
         return false unless context.started?
         context.check_fork!
 
-        # A child forked from a reporting process inherits @reporting_pid, so
-        # it doesn't send another startup report.
-        return false unless background_worker_running? || start_metrics_worker(true, @reporting_pid.nil?)
+        return false unless background_worker_running? || start_metrics_worker
 
         @reporting_pid = Process.pid
         true
@@ -211,21 +209,8 @@ module ScoutApm
     # processes data, either saving it to disk or reporting to Scout.
     # => true if thread & worker got started
     # => false if it wasn't started (either due to already running, or other preconditions)
-    def start_metrics_worker(quiet, startup_report)
-      if !context.config.value('monitor')
-        logger.debug "Not starting background worker as monitoring isn't enabled." unless quiet
-        return false
-      end
-
-      if background_worker_running?
-        logger.info "Not starting background worker, already started" unless quiet
-        return false
-      end
-
-      if context.shutting_down?
-        logger.info "Not starting background worker, already in process of shutting down" unless quiet
-        return false
-      end
+    def start_metrics_worker
+      return false if !context.config.value('monitor') || background_worker_running? || context.shutting_down?
 
       logger.info "Initializing worker thread."
 
@@ -237,15 +222,22 @@ module ScoutApm
 
       periodic_work = ScoutApm::PeriodicWork.new(context)
 
+      # Every process that reports sends its own startup report, once.
+      startup_report = @startup_report_pid != Process.pid
+
       @background_worker = ScoutApm::BackgroundWorker.new(context)
       @background_worker_thread = Thread.new do
         # Sent from this thread rather than one of its own, so it is one fewer
-        # thread and stopping the worker waits for the send to finish.
+        # thread and stopping the worker waits (a while) for the send.
         send_startup_report if startup_report
         @background_worker.start {
           periodic_work.run
+          # Errors captured when the error worker's thread couldn't be
+          # created wait in the buffer until it starts.
+          ensure_error_reporting if context.error_buffer.any?
         }
       end
+      @startup_report_pid = Process.pid
 
       return true
     rescue ThreadError => e
