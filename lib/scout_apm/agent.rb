@@ -305,10 +305,11 @@ module ScoutApm
       logger.info("Stopping background worker")
       @background_worker.stop if @background_worker
       context.store.write_to_layaway(context.layaway, :force)
-      # The thread is nil when it couldn't be created.
+      # The thread is nil when it couldn't be created. Stopping the worker
+      # wakes it only if it is waiting for its next run; it isn't woken here
+      # (Thread#wakeup), which would cancel a report's DNS lookup on Ruby 3.3.
       thread = @background_worker_thread
       if thread && thread.alive? && thread != Thread.current
-        thread.wakeup
         thread.join(stop_timeout)
       end
     end

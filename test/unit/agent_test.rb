@@ -398,6 +398,49 @@ class AgentTest < Minitest::Test
     release << :go if release
   end
 
+  # Interrupting the thread (Thread#wakeup) would cut the sleep short, as it
+  # cancels a report's DNS lookup on Ruby 3.3.
+  def test_stopping_lets_the_startup_report_in_progress_finish
+    agent = build_agent
+    sending, took = Queue.new, Queue.new
+    agent.define_singleton_method(:send_startup_report) do
+      sending << true
+      started = Time.now
+      sleep 0.3
+      took << Time.now - started
+    end
+    agent.ensure_reporting
+    sending.pop
+
+    agent.stop_background_worker
+
+    assert_operator took.pop, :>=, 0.3
+    refute agent.instance_variable_get(:@background_worker_thread).alive?
+  end
+
+  def test_stopping_lets_the_periodic_work_in_progress_finish
+    agent = build_agent
+    agent.stubs(:send_startup_report)
+    worker = ScoutApm::BackgroundWorker.new(agent.context, 0.01)
+    ScoutApm::BackgroundWorker.stubs(:new).returns(worker)
+    working, took = Queue.new, Queue.new
+    work = Object.new
+    work.define_singleton_method(:run) do
+      working << true
+      started = Time.now
+      sleep 0.3
+      took << Time.now - started
+    end
+    ScoutApm::PeriodicWork.stubs(:new).returns(work)
+    agent.ensure_reporting
+    working.pop
+
+    agent.stop_background_worker
+
+    assert_operator took.pop, :>=, 0.3
+    refute agent.instance_variable_get(:@background_worker_thread).alive?
+  end
+
   # Long enough for a report in progress to finish or time out.
   def test_stopping_waits_up_to_one_reports_timeouts
     assert_equal 16, build_agent.stop_timeout # 5s each, plus the margin

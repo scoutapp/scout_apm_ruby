@@ -309,9 +309,7 @@ module TestAgents
       worker = agent.instance_variable_get("@#{name}")
       thread = agent.instance_variable_get("@#{name}_thread")
       worker.stop if worker
-      next unless thread && thread.alive?
-      thread.wakeup rescue nil
-      thread.join(2)
+      thread.join(2) if thread && thread.alive?
     end
     recorder = agent.context.instance_variable_get(:@recorder)
     recorder.stop if recorder.is_a?(ScoutApm::BackgroundRecorder)
