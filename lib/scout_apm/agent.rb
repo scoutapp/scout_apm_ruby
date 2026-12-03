@@ -33,7 +33,10 @@ module ScoutApm
       context.logger
     end
 
-    # Finishes setting up the instrumentation, configuration, and attempts to start the agent.
+    # Loads the config, installs instruments and integrations, and arms the
+    # agent if its preconditions pass. Starts no threads and makes no network
+    # calls. Each process starts reporting on its first work, through
+    # +ensure_reporting+.
     def install(force=false)
       context.config = ScoutApm::Config.with_file(context, context.config.value("config_file"))
 
@@ -164,9 +167,9 @@ module ScoutApm
       end
     end
 
-    # This sets up the background worker thread to run at the correct time,
-    # either immediately, or after a fork into the actual unicorn/puma/etc
-    # worker
+    # Installs the app server's hooks, so a worker process can start reporting
+    # before its first request (such as Puma's +before_worker_boot+). Nothing
+    # starts at install.
     def install_app_server_integration
       context.environment.app_server_integration.install
       logger.info "Installed Application Server Integration [#{context.environment.app_server}]."
