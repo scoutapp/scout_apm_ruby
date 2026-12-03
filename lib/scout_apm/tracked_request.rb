@@ -155,7 +155,11 @@ module ScoutApm
     end
 
     def real_request!
+      return if @real_request
       @real_request = true
+      # Reporting starts in a process when its first request or job starts
+      # (or, failing that, when one is recorded).
+      ensure_background_worker
     end
 
     # Have we seen a "controller" or "job" layer so far?
@@ -403,12 +407,10 @@ module ScoutApm
       @layer_finder ||= LayerConverters::FindLayerByType.new(self)
     end
 
-    # Ensure the background worker thread is up & running - a fallback if other
-    # detection doesn't achieve this at boot.
     def ensure_background_worker
-      agent = ScoutApm::Agent.instance
-      agent.start
+      ScoutApm::Agent.instance.ensure_reporting
     rescue => e
+      ScoutApm::Agent.instance.context.logger.debug("Failed to start reporting: #{e.message}") rescue nil
       true
     end
 

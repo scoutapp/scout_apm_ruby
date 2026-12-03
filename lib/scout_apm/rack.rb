@@ -1,8 +1,10 @@
 module ScoutApm
   module Rack
     def self.install!
-      ScoutApm::Agent.instance.start(:skip_app_server_check => true)
-      ScoutApm::Agent.instance.start_background_worker
+      # Called once the app is set up, so the agent may report from here on.
+      # Reporting starts on the first request (see TrackedRequest#record!).
+      ScoutApm::Agent.instance.context.booted!
+      ScoutApm::Agent.instance.arm
     end
 
     def self.transaction(endpoint_name, env)

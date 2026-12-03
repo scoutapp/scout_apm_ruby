@@ -24,6 +24,13 @@ module ScoutApm
         @mutex.synchronize {
           @error_records << ErrorRecord.new(agent_context, exception, env, context)
         }
+
+        # The error worker only runs once there is an error to ship.
+        begin
+          ScoutApm::Agent.instance.ensure_error_reporting
+        rescue => e
+          agent_context.logger.debug("Failed to start the error service: #{e.message}")
+        end
       end
 
       def get_and_reset_error_records

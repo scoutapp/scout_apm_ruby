@@ -110,6 +110,22 @@ def clean_fake_rails
   Kernel.send(:remove_const, "ActionController") if defined?(Kernel::ActionController)
 end
 
+# Points Rails.application at +app+, defining a bare Rails when it isn't loaded.
+def with_rails_application(app)
+  if defined?(::Rails)
+    ::Rails.stubs(:application).returns(app)
+    yield
+  else
+    Object.const_set(:Rails, Module.new)
+    ::Rails.define_singleton_method(:application) { app }
+    begin
+      yield
+    ensure
+      Object.send(:remove_const, :Rails)
+    end
+  end
+end
+
 def fake_sinatra
   Kernel.const_set("Sinatra", Module.new)
   s = Kernel.const_get("Sinatra")
@@ -130,7 +146,10 @@ class Minitest::Test
   end
 
   def teardown
-    ScoutApm::Agent.instance.stop_background_worker
+    # Only a started worker: stopping also saves a store recorded without
+    # one, and tests may have mocked the singleton's context.
+    agent = ScoutApm::Agent.instance
+    agent.stop_background_worker if agent.instance_variable_get(:@background_worker)
     File.delete(DATA_FILE_PATH) if File.exist?(DATA_FILE_PATH)
   end
 
@@ -160,6 +179,32 @@ class Minitest::Test
 
   def agent_context
     ScoutApm::Agent.instance.context
+  end
+
+  # Runs the block in a forked child and returns its result, which must
+  # survive Marshal. The child leaves with exit!, which skips the test
+  # process's at_exit hooks (Minitest). An exception in the child fails the
+  # test.
+  def in_child
+    reader, writer = IO.pipe
+    pid = Process.fork do
+      begin
+        reader.close
+        result = [:ok, yield]
+      rescue Exception => e
+        result = [:error, "#{e.class}: #{e.message}\n#{Array(e.backtrace).first(5).join("\n")}"]
+      ensure
+        writer.write(Marshal.dump(result))
+        writer.close
+        exit!(0)
+      end
+    end
+    writer.close
+    status, value = Marshal.load(reader.read)
+    reader.close
+    Process.wait(pid)
+    flunk("The forked child raised #{value}") if status == :error
+    value
   end
 
   DATA_FILE_DIR = File.dirname(__FILE__) + '/tmp'
@@ -219,5 +264,85 @@ class FakeTrackedRequest
     req.start_layer(first_layer)
 
     req
+  end
+end
+
+# Throwaway (non-singleton) agents for lifecycle tests. Include in a test
+# class; teardown stops any threads the agents started.
+module TestAgents
+  def setup
+    super
+    @test_agents = []
+    # No at_exit handlers, startup reports or periodic reporting from tests.
+    ScoutApm::Agent::ExitHandler.any_instance.stubs(:install)
+    ScoutApm::AppServerLoad.any_instance.stubs(:send_now)
+    ScoutApm::PeriodicWork.any_instance.stubs(:run)
+    ScoutApm::ErrorService::PeriodicWork.any_instance.stubs(:run)
+  end
+
+  def teardown
+    @test_agents.each { |agent| stop_test_agent(agent) }
+    # The base teardown stops the singleton's worker, not these agents'.
+    ScoutApm::Agent.unstub(:instance)
+    super
+  end
+
+  # Installed and booted, but not started, so arm doesn't reload the config
+  # from a file. Pass started = false to have arm install instruments.
+  def build_agent(overrides = {}, started = true)
+    agent = ScoutApm::Agent.new
+    overlays = [
+      FakeConfigOverlay.new({ 'monitor' => true }.merge(overrides)),
+      ScoutApm::Config::ConfigDefaults.new,
+      ScoutApm::Config::ConfigNull.new,
+    ]
+    agent.context.config = ScoutApm::Config.new(agent.context, overlays)
+    agent.context.installed!
+    agent.context.booted!
+    agent.context.started! if started
+    @test_agents << agent
+    agent
+  end
+
+  def stop_test_agent(agent)
+    %w(background_worker error_service_background_worker).each do |name|
+      worker = agent.instance_variable_get("@#{name}")
+      thread = agent.instance_variable_get("@#{name}_thread")
+      worker.stop if worker
+      thread.join(2) if thread && thread.alive?
+    end
+    recorder = agent.context.instance_variable_get(:@recorder)
+    recorder.stop if recorder.is_a?(ScoutApm::BackgroundRecorder)
+  end
+
+  def agent_threads(agent)
+    threads = [
+      agent.instance_variable_get(:@background_worker_thread),
+      agent.instance_variable_get(:@error_service_background_worker_thread),
+    ]
+    recorder = agent.context.instance_variable_get(:@recorder)
+    threads << recorder.thread if recorder.is_a?(ScoutApm::BackgroundRecorder)
+    threads.compact.select(&:alive?)
+  end
+
+  # Records a request through the agent's recorder, as an instrumented
+  # controller action (or job, with type "Job") would.
+  def record_request(agent, type = "Controller", name = "users/index")
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    req = ScoutApm::RequestManager.lookup
+    req.start_layer(ScoutApm::Layer.new(type, name))
+    req.stop_layer
+    req
+  end
+
+  def wait_until(timeout = 2)
+    deadline = Time.now + timeout
+    sleep 0.01 until yield || Time.now > deadline
+  end
+
+  def metric_names(store)
+    store.instance_variable_get(:@reporting_periods).values.flat_map { |rp|
+      rp.metric_set.metrics.keys.map(&:metric_name)
+    }
   end
 end

@@ -12,6 +12,8 @@ module ScoutApm
       @context = context
       @period = period
       @keep_running = true
+      @mutex = Mutex.new
+      @stopped = ConditionVariable.new
     end
 
     def logger
@@ -22,9 +24,15 @@ module ScoutApm
       @keep_running
     end
 
+    # Wakes the worker if it is waiting for its next run. A run in progress
+    # finishes first: interrupting the thread (Thread#wakeup) would cancel a
+    # DNS lookup in a report to Scout on Ruby 3.3.
     def stop
       logger.debug "Background Worker: stop requested"
-      @keep_running = false
+      @mutex.synchronize do
+        @keep_running = false
+        @stopped.signal
+      end
     end
 
     # Runs the task passed to +start+ once.
@@ -43,17 +51,10 @@ module ScoutApm
 
       loop do
         begin
-          now = Time.now
+          now = wait_until(next_time)
 
-          # Sleep the correct amount of time to reach next_time
-          while now < next_time && @keep_running
-            sleep_time = next_time - now
-            sleep(sleep_time) if sleep_time > 0
-            now = Time.now
-          end
-
-          # Bail out if @keep_running is false
-          unless @keep_running
+          # Bail out if stopped
+          unless now
             logger.debug "Background Worker: breaking from loop"
             break
           end
@@ -69,6 +70,22 @@ module ScoutApm
           logger.debug $!.message
           logger.debug $!.backtrace
         end
+      end
+    end
+
+    private
+
+    # Waits until +time+, or until stopped. Returns the current time, or nil
+    # once stopped. @keep_running is checked under the mutex +stop+ holds, so
+    # a stop can't land between the check and the wait and be missed.
+    def wait_until(time)
+      @mutex.synchronize do
+        while @keep_running
+          now = Time.now
+          return now if now >= time
+          @stopped.wait(@mutex, time - now)
+        end
+        nil
       end
     end
   end
