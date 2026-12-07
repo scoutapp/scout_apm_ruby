@@ -224,17 +224,28 @@ module ScoutApm
       # Every process that reports sends its own startup report, once.
       startup_report = @startup_report_pid != Process.pid
 
-      @background_worker = ScoutApm::BackgroundWorker.new(context)
+      worker = @background_worker = ScoutApm::BackgroundWorker.new(context)
       @background_worker_thread = Thread.new do
         # Sent from this thread rather than one of its own, so it is one fewer
-        # thread and stopping the worker waits (a while) for the send.
-        send_startup_report if startup_report
-        @background_worker.start {
-          periodic_work.run
-          # Errors captured when the error worker's thread couldn't be
-          # created wait in the buffer until it starts.
-          ensure_error_reporting if context.error_buffer.any?
-        }
+        # thread. Stopping doesn't wait for it.
+        if startup_report
+          Thread.current.thread_variable_set(SENDING_STARTUP_REPORT, true)
+          begin
+            send_startup_report
+          ensure
+            Thread.current.thread_variable_set(SENDING_STARTUP_REPORT, false)
+          end
+        end
+        # This thread's own worker, so a thread that outlived a stop never
+        # runs a replacement worker's loop, nor its own once stopped.
+        if worker.running?
+          worker.start {
+            periodic_work.run
+            # Errors captured when the error worker's thread couldn't be
+            # created wait in the buffer until it starts.
+            ensure_error_reporting if context.error_buffer.any?
+          }
+        end
       end
       @startup_report_pid = Process.pid
 
@@ -244,6 +255,9 @@ module ScoutApm
     end
 
     private :start_metrics_worker
+
+    # Set on the metrics thread while it sends the startup report.
+    SENDING_STARTUP_REPORT = :scout_apm_sending_startup_report
 
     # Sends the startup report (AppServerLoad). Runs once the app has booted
     # and is doing work, so the app server can be detected again: under
@@ -321,8 +335,12 @@ module ScoutApm
       # The thread is nil when it couldn't be created. Stopping the worker
       # wakes it only if it is waiting for its next run; it isn't woken here
       # (Thread#wakeup), which would cancel a report's DNS lookup on Ruby 3.3.
+      # Not waited for while it sends the startup report: a short-lived
+      # process (a one-off job) would wait out the timeouts at exit whenever
+      # Scout is slow or unreachable.
       thread = @background_worker_thread
-      if thread && thread.alive? && thread != Thread.current
+      if thread && thread.alive? && thread != Thread.current &&
+          !thread.thread_variable_get(SENDING_STARTUP_REPORT)
         thread.join(stop_timeout)
       end
     end

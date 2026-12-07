@@ -482,9 +482,15 @@ class AgentTest < Minitest::Test
   # The worker may be in the middle of a report to Scout.
   def test_stopping_waits_a_bounded_time_for_the_worker
     agent = build_agent
-    release = Queue.new
-    agent.define_singleton_method(:send_startup_report) { release.pop }
+    agent.stubs(:send_startup_report)
+    worker = ScoutApm::BackgroundWorker.new(agent.context, 0.01)
+    ScoutApm::BackgroundWorker.stubs(:new).returns(worker)
+    working, release = Queue.new, Queue.new
+    work = Object.new
+    work.define_singleton_method(:run) { working << true; release.pop }
+    ScoutApm::PeriodicWork.stubs(:new).returns(work)
     agent.ensure_reporting
+    working.pop
     thread = agent.instance_variable_get(:@background_worker_thread)
     thread.expects(:join).with(agent.stop_timeout)
 
@@ -494,24 +500,64 @@ class AgentTest < Minitest::Test
     release << :go if release
   end
 
-  # Interrupting the thread (Thread#wakeup) would cut the sleep short, as it
-  # cancels a report's DNS lookup on Ruby 3.3.
-  def test_stopping_lets_the_startup_report_in_progress_finish
+  # A short-lived process (a one-off job) would otherwise wait out the
+  # report's timeouts at exit whenever Scout is slow or unreachable. The
+  # report isn't interrupted, and the stopped worker doesn't start after it.
+  def test_stopping_does_not_wait_for_the_startup_report
     agent = build_agent
-    sending, took = Queue.new, Queue.new
+    sending, release, sent = Queue.new, Queue.new, Queue.new
     agent.define_singleton_method(:send_startup_report) do
       sending << true
-      started = Time.now
-      sleep 0.3
-      took << Time.now - started
+      release.pop
+      sent << true
     end
     agent.ensure_reporting
+    worker = agent.instance_variable_get(:@background_worker)
+    thread = agent.instance_variable_get(:@background_worker_thread)
     sending.pop
 
+    started = Time.now
+    agent.stop_background_worker
+    assert_operator Time.now - started, :<, 1
+
+    worker.expects(:start).never
+    release << true
+    thread.join(2)
+    assert_equal 1, sent.size
+    refute thread.alive?
+  end
+
+  # A thread still sending the startup report when its worker was stopped
+  # and a new one started.
+  def test_a_thread_that_outlives_a_stop_does_not_run_the_new_workers_loop
+    agent = build_agent
+    sending, release, starts = Queue.new, Queue.new, Queue.new
+    agent.define_singleton_method(:send_startup_report) do
+      sending << true
+      release.pop
+    end
+    workers = 2.times.map { ScoutApm::BackgroundWorker.new(agent.context) }
+    workers.each do |worker|
+      start = worker.method(:start)
+      worker.define_singleton_method(:start) do |&task|
+        starts << [worker, Thread.current]
+        start.call(&task)
+      end
+    end
+    ScoutApm::BackgroundWorker.stubs(:new).returns(*workers)
+    agent.ensure_reporting
+    old_thread = agent.instance_variable_get(:@background_worker_thread)
+    sending.pop
     agent.stop_background_worker
 
-    assert_operator took.pop, :>=, 0.3
-    refute agent.instance_variable_get(:@background_worker_thread).alive?
+    assert agent.ensure_reporting
+    new_thread = agent.instance_variable_get(:@background_worker_thread)
+    release << true
+    old_thread.join(2)
+    wait_until { starts.size > 0 }
+    sleep 0.05
+
+    assert_equal [[workers[1], new_thread]], starts.size.times.map { starts.pop }
   end
 
   def test_stopping_lets_the_periodic_work_in_progress_finish
