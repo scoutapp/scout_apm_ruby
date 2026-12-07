@@ -25,9 +25,11 @@ module ScoutApm
       def install_before_first_fork
         ::Resque.before_first_fork do
           begin
+            # The parent reports whatever the setting: it also sends what
+            # job children that report on their own save to layaway at exit.
+            ScoutApm::Agent.instance.start
             # Don't check fork_per_job here in case some workers fork_per_job and some don't.
             if ScoutApm::Agent.instance.context.config.value('start_resque_server_instrument')
-              ScoutApm::Agent.instance.start
               ScoutApm::Agent.instance.context.start_remote_server!(bind, port)
             else
               logger.info("Not starting remote server due to 'start_resque_server_instrument' setting")
