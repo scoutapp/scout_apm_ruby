@@ -196,8 +196,7 @@ module ScoutApm
 
     # Kept for apps that call it from their own app server hooks (such as
     # Puma's on_worker_boot), as older integrations did. Starts reporting from
-    # this process, startup report included, the same way the first request
-    # would. The arguments are ignored.
+    # this process, the same way the first request would. The arguments are ignored.
     # => true if this process is reporting
     def start_background_worker(_quiet=false, _startup_report=false)
       ensure_reporting
@@ -221,8 +220,10 @@ module ScoutApm
 
       periodic_work = ScoutApm::PeriodicWork.new(context)
 
-      # Every process that reports sends its own startup report, once.
-      startup_report = @startup_report_pid != Process.pid
+      # Sent once per process tree: not by a process that already sent it,
+      # nor by a child forked from one (a Resque job's child, say). The
+      # workers of a preloading master that never reported each send one.
+      startup_report = !@startup_report_started
 
       worker = @background_worker = ScoutApm::BackgroundWorker.new(context)
       @background_worker_thread = Thread.new do
@@ -247,7 +248,7 @@ module ScoutApm
           }
         end
       end
-      @startup_report_pid = Process.pid
+      @startup_report_started = true
 
       return true
     rescue ThreadError => e

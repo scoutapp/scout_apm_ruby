@@ -64,7 +64,22 @@ class AgentTest < Minitest::Test
     assert_equal 1, sends.size
   end
 
-  def test_a_forked_child_sends_its_own_startup_report
+  # Puma or Unicorn workers of a preloading master, which never reported.
+  def test_a_child_of_a_parent_that_never_reported_sends_a_startup_report
+    agent = build_agent
+    sends = Queue.new
+    agent.define_singleton_method(:send_startup_report) { sends << :sent }
+
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    assert agent.ensure_reporting
+    wait_until { sends.size > 0 }
+
+    assert_equal 1, sends.size
+  end
+
+  # A Resque job's child, or anything forked from a reporting process.
+  def test_a_child_of_a_parent_that_sent_the_startup_report_sends_none
     agent = build_agent
     sends = Queue.new
     agent.define_singleton_method(:send_startup_report) { sends << :sent }
@@ -75,9 +90,9 @@ class AgentTest < Minitest::Test
     child_pid = Process.pid + 1
     Process.stubs(:pid).returns(child_pid)
     assert agent.ensure_reporting
-    wait_until { sends.size > 1 }
+    sleep 0.1
 
-    assert_equal 2, sends.size
+    assert_equal 1, sends.size
   end
 
   # A job with no startup hook can run for minutes; reporting shouldn't wait
