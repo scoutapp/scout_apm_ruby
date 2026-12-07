@@ -96,16 +96,33 @@ class AgentContextTest < Minitest::Test
     end
   end
 
-  # A Sinatra or plain Rack app whose bundle loads the rails gem, and which
-  # installs the agent itself.
-  def test_booted_once_installed_when_rails_has_no_app
+  # A Sinatra or plain Rack app whose bundle loads the rails gem, whether or
+  # not it installs the agent itself.
+  def test_booted_when_rails_has_no_app
     context = ScoutApm::AgentContext.new
 
     with_rails_application(nil) do
-      refute context.booted?
+      assert context.booted?
       context.installed!
       assert context.booted?
     end
+  end
+
+  # Defined in config/application.rb, and still initializing.
+  def test_not_booted_while_a_rails_app_is_defined_but_not_initialized
+    context = ScoutApm::AgentContext.new
+
+    with_rails_application(stub(:initialized? => false)) do
+      refute context.booted?
+    end
+  end
+
+  # Not memoized: Rails defines its app after the bundle loads.
+  def test_booted_with_no_rails_app_is_not_kept_once_one_is_defined
+    context = ScoutApm::AgentContext.new
+
+    with_rails_application(nil) { assert context.booted? }
+    with_rails_application(stub(:initialized? => false)) { refute context.booted? }
   end
 
   # Installed by the Railtie while the app is still being set up

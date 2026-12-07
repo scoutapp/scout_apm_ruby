@@ -1,6 +1,7 @@
 require 'test_helper'
 require 'open3'
 require 'tmpdir'
+require 'active_support/core_ext/object/blank' # ScoutApm::Sampling uses blank?
 
 class AgentTest < Minitest::Test
   include TestAgents
@@ -169,6 +170,30 @@ class AgentTest < Minitest::Test
     with_rails_application(stub(:initialized? => true)) do
       assert agent.ensure_reporting
     end
+  end
+
+  # A Sinatra app with the rails gem in its bundle that never installs the
+  # agent itself: its first request installs it and starts reporting.
+  def test_a_request_starts_reporting_when_rails_has_no_app
+    agent = build_agent({}, false)
+    agent.context.instance_variable_set(:@installed, false)
+    agent.context.instance_variable_set(:@booted, nil)
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    ScoutApm::Config.stubs(:with_file).returns(agent.context.config)
+    ScoutApm::Agent::Preconditions.any_instance.stubs(:check?).returns(true)
+    agent.instrument_manager.stubs(:install!)
+    agent.stubs(:install_background_job_integrations)
+    agent.stubs(:install_app_server_integration)
+
+    with_rails_application(nil) do
+      req = ScoutApm::RequestManager.lookup
+      req.start_layer(ScoutApm::Layer.new("Controller", "sinatra/index"))
+      req.stop_layer
+    end
+
+    assert agent.context.installed?
+    assert agent.reporting?
+    assert agent.background_worker_running?
   end
 
   def test_rack_install_marks_the_app_booted
