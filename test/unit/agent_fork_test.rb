@@ -135,6 +135,24 @@ class AgentForkTest < Minitest::Test
     assert_includes metric_names(agent.context.store), "Controller/users/inflight"
   end
 
+  # The child drops the inherited request, so a job it starts inside one
+  # (a fork without a block, mid-query) starts no reporting either.
+  def test_a_child_starting_a_job_in_an_inherited_request_doesnt_start_reporting
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    req = ScoutApm::RequestManager.lookup
+    req.start_layer(ScoutApm::Layer.new("ActiveRecord", "SQL"))
+
+    child = in_child do
+      req.start_layer(ScoutApm::Layer.new("Job", "ForkedJob"))
+      { :reporting => agent.reporting?, :metrics_worker => agent.background_worker_running? }
+    end
+
+    refute child[:reporting]
+    refute child[:metrics_worker]
+    refute agent.reporting?, "the parent saw no real request"
+  end
+
   private
 
   def cpu_sampler(store)
