@@ -153,8 +153,8 @@ class AgentContextTest < Minitest::Test
     :auto_instruments_layer_histograms, :transaction_time_consumed,
   ]
 
-  # So a new piece of per-process state can't be missed by the reset: it
-  # fails here until it is reset, or listed above as shared.
+  # Covers the instance variables the getters above populate: one of those
+  # a forked child keeps fails here until it is reset, or listed as shared.
   def test_a_forked_child_replaces_everything_it_doesnt_share
     context = ScoutApm::AgentContext.new
     context.config = ScoutApm::Config.new(context, [
