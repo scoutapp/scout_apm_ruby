@@ -78,6 +78,7 @@ class AgentContextTest < Minitest::Test
   #  Booting   #
   ##############
 
+  # Defined in config/application.rb, and still initializing.
   def test_not_booted_while_the_rails_app_initializes
     context = ScoutApm::AgentContext.new
 
@@ -105,15 +106,6 @@ class AgentContextTest < Minitest::Test
       assert context.booted?
       context.installed!
       assert context.booted?
-    end
-  end
-
-  # Defined in config/application.rb, and still initializing.
-  def test_not_booted_while_a_rails_app_is_defined_but_not_initialized
-    context = ScoutApm::AgentContext.new
-
-    with_rails_application(stub(:initialized? => false)) do
-      refute context.booted?
     end
   end
 

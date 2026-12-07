@@ -120,10 +120,10 @@ module ScoutApm
 
     # True once the app has finished booting (Rails' after_initialize). The
     # agent doesn't report before then. A Rails app that finished initializing
-    # before the agent was installed (scout_apm required late) counts too, as
-    # does an app with no Rails app (the rails gem loaded by a Sinatra app,
-    # say), which has no after_initialize: once it installs the agent, or
-    # straight away if there is no Rails app at all.
+    # before the agent was installed (scout_apm required late) counts too. An
+    # app that loads the rails gem without a Rails app (a Sinatra app, say)
+    # has no after_initialize: it counts once it installs the agent, or
+    # straight away while `Rails.application` is nil.
     def booted?
       @booted ||= rails_app_initialized?
       @booted || (!rails_managed? && (installed? || rails_without_app?))
@@ -147,7 +147,9 @@ module ScoutApm
 
     # Rails is loaded but no Rails app is defined. A Rails app defines one in
     # config/application.rb, before it serves anything, and the Railtie marks
-    # the agent Rails-managed before it installs it.
+    # the agent Rails-managed before it installs it. In a Rails app this is
+    # also true while its gems load, before the app class exists; nothing
+    # starts then, since the agent's instruments aren't installed yet.
     def rails_without_app?
       defined?(::Rails) && ::Rails.respond_to?(:application) && ::Rails.application.nil?
     rescue
