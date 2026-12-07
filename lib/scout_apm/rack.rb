@@ -2,7 +2,7 @@ module ScoutApm
   module Rack
     def self.install!
       # Called once the app is set up, so the agent may report from here on.
-      # Reporting starts on the first request (see TrackedRequest#record!).
+      # Reporting starts on the first request (see TrackedRequest#real_request!).
       ScoutApm::Agent.instance.context.booted!
       ScoutApm::Agent.instance.arm
     end

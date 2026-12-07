@@ -1,4 +1,5 @@
 require "test_helper"
+require "active_support/core_ext/object/blank" # ScoutApm::Sampling uses blank?
 
 require "scout_apm/agent_context"
 
@@ -133,6 +134,51 @@ class AgentContextTest < Minitest::Test
     :request_histograms_by_time, :auto_instruments_layer_histograms,
     :transaction_time_consumed,
   ]
+
+  # What a forked child shares with its parent: configuration, the app's
+  # setup, and the lifecycle flags. process_start_time isn't reset yet.
+  SHARED_ACROSS_FORK = [
+    :@config, :@logger, :@environment, :@extensions, :@fork_mutex,
+    :@process_start_time, :@sampling, :@ignored_uris, :@ignored_exceptions,
+    :@slow_request_policy, :@slow_job_policy, :@layaway,
+    :@installed, :@started, :@booted, :@rails_managed, :@shutting_down,
+    :@remote_server, :@remote_token, :@remote_client,
+  ]
+
+  LAZY_GETTERS = [
+    :config, :logger, :environment, :extensions, :process_start_time,
+    :sampling, :ignored_uris, :ignored_exceptions, :slow_request_policy,
+    :slow_job_policy, :layaway, :store, :recorder, :error_buffer,
+    :request_histograms, :request_histograms_by_time,
+    :auto_instruments_layer_histograms, :transaction_time_consumed,
+  ]
+
+  # So a new piece of per-process state can't be missed by the reset: it
+  # fails here until it is reset, or listed above as shared.
+  def test_a_forked_child_replaces_everything_it_doesnt_share
+    context = ScoutApm::AgentContext.new
+    context.config = ScoutApm::Config.new(context, [
+      FakeConfigOverlay.new('errors_enabled' => true, 'async_recording' => true),
+      ScoutApm::Config::ConfigDefaults.new,
+      ScoutApm::Config::ConfigNull.new,
+    ])
+    context.installed!
+    context.started!
+    context.booted!
+    LAZY_GETTERS.each { |name| context.send(name) }
+    inherited = context.instance_variables.map { |name| [name, context.instance_variable_get(name)] }
+
+    child_pid = Process.pid + 1
+    Process.stubs(:pid).returns(child_pid)
+    context.check_fork!
+    LAZY_GETTERS.each { |name| context.send(name) }
+
+    kept = inherited.select { |name, value|
+      !SHARED_ACROSS_FORK.include?(name) && context.instance_variable_get(name).equal?(value)
+    }.map(&:first)
+    assert_empty kept, "a forked child kept these; reset them in reset_process_state, or list them as shared"
+    assert_includes inherited.map(&:first), :@store
+  end
 
   def test_a_forked_child_drops_everything_the_parent_collected
     context = make_fake_context('errors_enabled' => true)

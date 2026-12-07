@@ -184,8 +184,9 @@ class Minitest::Test
   # Runs the block in a forked child and returns its result, which must
   # survive Marshal. The child leaves with exit!, which skips the test
   # process's at_exit hooks (Minitest). An exception in the child fails the
-  # test.
-  def in_child
+  # test, as does a child that hasn't finished within +timeout+ seconds
+  # (it is killed), so a hang fails the test instead of the suite.
+  def in_child(timeout = 10)
     reader, writer = IO.pipe
     pid = Process.fork do
       begin
@@ -200,6 +201,12 @@ class Minitest::Test
       end
     end
     writer.close
+    unless IO.select([reader], nil, nil, timeout)
+      Process.kill(:KILL, pid)
+      Process.wait(pid)
+      reader.close
+      flunk("The forked child didn't finish within #{timeout}s")
+    end
     status, value = Marshal.load(reader.read)
     reader.close
     Process.wait(pid)
