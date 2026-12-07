@@ -17,10 +17,13 @@ module ScoutApm
       private
 
       def on_exit
-        # A forked child inherits this handler, but has nothing to save
-        # unless it reports, or recorded something itself (inline, when its
-        # worker's thread couldn't be created).
-        return unless ::ScoutApm::Agent.instance.reporting? || context.own_store?
+        # Registered at install, so every process inherits it, but only one
+        # that reports has anything to save, or one that recorded inline
+        # because its worker's thread couldn't be created. A preloading master
+        # that recorded while booting (database calls in an initializer) has
+        # its own store, but doesn't report.
+        agent = ::ScoutApm::Agent.instance
+        return unless agent.reporting? || (agent.metrics_thread_failed? && context.own_store?)
 
         logger.info "Shutting down Scout Agent"
         # MRI 1.9 bug drops exit codes.

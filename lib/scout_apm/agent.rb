@@ -53,6 +53,7 @@ module ScoutApm
       logger.info "Scout Agent [#{ScoutApm::VERSION}] Installed"
 
       context.installed!
+      install_exit_handler
 
       @preconditions = ScoutApm::Agent::Preconditions.new
       if @preconditions.check?(context) || force
@@ -218,12 +219,6 @@ module ScoutApm
 
       logger.info "Initializing worker thread."
 
-      # at_exit handlers survive fork, so a forked child already has this one.
-      unless @exit_handler_installed
-        ScoutApm::Agent::ExitHandler.new(context).install
-        @exit_handler_installed = true
-      end
-
       periodic_work = ScoutApm::PeriodicWork.new(context)
 
       # Every process that reports sends its own startup report, once.
@@ -265,6 +260,24 @@ module ScoutApm
       logger.debug(e.backtrace.join("\t\n"))
     end
     private :send_startup_report
+
+    # Registered at install, before the app's own at_exit hooks, so it runs
+    # after them (Ruby runs them in reverse) and saves what they record. It
+    # does nothing in a process that isn't reporting. Registered once per
+    # process tree: a forked child inherits it.
+    def install_exit_handler
+      return if @exit_handler_installed || !context.config.value('monitor')
+      ScoutApm::Agent::ExitHandler.new(context).install
+      @exit_handler_installed = true
+    end
+    private :install_exit_handler
+
+    # True when this process couldn't create its metrics thread, so it
+    # records inline and has no worker to save what it records.
+    def metrics_thread_failed?
+      pid, _retry_at = @thread_retry_at[METRICS_WORKER]
+      pid == Process.pid
+    end
 
     # Kept per worker and per process, so neither another worker nor a
     # forked child waits out this failure.

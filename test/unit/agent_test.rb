@@ -1,4 +1,6 @@
 require 'test_helper'
+require 'open3'
+require 'tmpdir'
 
 class AgentTest < Minitest::Test
   include TestAgents
@@ -323,6 +325,100 @@ class AgentTest < Minitest::Test
   #################
   #  ExitHandler  #
   #################
+
+  # Before the app's own at_exit hooks, which then run first. Registered even
+  # when the agent defers its start until the first request.
+  def test_install_registers_the_exit_handler_once
+    agent = build_agent({}, false)
+    agent.context.instance_variable_set(:@installed, false)
+    ScoutApm::Config.stubs(:with_file).returns(agent.context.config)
+    ScoutApm::Agent::Preconditions.any_instance.stubs(:check?).returns(false)
+    agent.instrument_manager.stubs(:install!)
+    agent.stubs(:install_background_job_integrations)
+    agent.stubs(:install_app_server_integration)
+    ScoutApm::Agent::ExitHandler.any_instance.expects(:install).once
+
+    agent.install
+    agent.install
+    agent.ensure_reporting
+  end
+
+  def test_install_registers_no_exit_handler_when_monitoring_is_off
+    agent = build_agent({ 'monitor' => false }, false)
+    ScoutApm::Config.stubs(:with_file).returns(agent.context.config)
+    agent.stubs(:install_background_job_integrations)
+    agent.stubs(:install_app_server_integration)
+    ScoutApm::Agent::ExitHandler.any_instance.expects(:install).never
+
+    agent.install
+  end
+
+  # The exit handler is Scout's own at_exit hook. Run in a separate Ruby
+  # process, since a forked test process would run Minitest's at_exit hook.
+  def test_work_an_app_exit_hook_does_after_install_is_saved
+    Dir.mktmpdir do |dir|
+      script = File.join(dir, "app.rb")
+      File.write(script, <<-RUBY)
+        # Registered first, so it runs last: lists the jobs saved to layaway.
+        at_exit do
+          context = ScoutApm::Agent.instance.context
+          jobs = Dir[File.join(#{dir.inspect}, "scout_*.data")].flat_map { |file|
+            ScoutApm::LayawayFile.new(context, file).load.jobs.map(&:job_name)
+          }
+          puts "saved: \#{jobs.sort.join(",")}"
+        end
+
+        require "active_support"
+        require "active_support/core_ext/object/blank"
+        require "scout_apm"
+
+        def run_job(name)
+          req = ScoutApm::RequestManager.lookup
+          req.start_layer(ScoutApm::Layer.new("Queue", "default"))
+          req.start_layer(ScoutApm::Layer.new("Job", name))
+          req.stop_layer
+          req.stop_layer
+        end
+
+        # As a detected app server or job framework would.
+        ScoutApm::Agent.instance.install(true)
+        # The app's own hook, such as one that drains a thread pool.
+        at_exit { run_job("DrainedJob") }
+        run_job("MainJob")
+      RUBY
+      env = {
+        "SCOUT_MONITOR" => "true",
+        "SCOUT_KEY" => "test-key",
+        "SCOUT_NAME" => "exit-order-test",
+        # Nothing listens here: no data leaves the machine.
+        "SCOUT_HOST" => "http://127.0.0.1:1",
+        "SCOUT_ERRORS_HOST" => "http://127.0.0.1:1",
+        "SCOUT_DATA_FILE" => dir,
+        "SCOUT_LOG_FILE_PATH" => dir,
+      }
+      lib = File.expand_path("../../lib", __dir__)
+
+      output, status = Open3.capture2e(env, RbConfig.ruby, "-I", lib, script)
+
+      assert status.success?, output
+      assert_includes output, "saved: DrainedJob,MainJob"
+    end
+  end
+
+  # Database calls in an initializer record into the master's own store.
+  def test_exit_handler_does_nothing_in_a_preloading_master_that_recorded_while_booting
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.context.store.track_one!("Instance", "boot", 1)
+    agent.expects(:stop_background_worker).never
+    logger = stub_everything
+    agent.context.stubs(:logger).returns(logger)
+    logger.expects(:info).never
+
+    ScoutApm::Agent::ExitHandler.new(agent.context).send(:on_exit)
+
+    refute agent.context.shutting_down?
+  end
 
   def test_exit_handler_does_nothing_unless_this_process_reports
     agent = build_agent
