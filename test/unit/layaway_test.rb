@@ -100,6 +100,21 @@ class LayawayTest < Minitest::Test
     end
   end
 
+  # Scout may already have the payload: another process sending the minute
+  # again would count it twice.
+  def test_a_report_cut_off_after_it_was_sent_keeps_its_claim
+    with_claimable_minute do |layaway, timestamp, data_files, coordinator|
+      reporting = Queue.new
+      thread = Thread.new { layaway.with_claim(timestamp) { |_rps, claim| claim.sent!; reporting << true; sleep } }
+      reporting.pop
+
+      thread.kill.join
+
+      assert File.exist?(coordinator), "the claim should be kept"
+      refute layaway.with_claim(timestamp) { }
+    end
+  end
+
   def test_a_report_that_raises_releases_its_claim
     with_claimable_minute do |layaway, timestamp, data_files, coordinator|
       assert_raises(RuntimeError) { layaway.with_claim(timestamp) { raise "boom" } }

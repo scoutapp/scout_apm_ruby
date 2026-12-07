@@ -22,8 +22,10 @@ module ScoutApm
       context.logger
     end
 
-    # The fully serialized string payload to be sent
-    def report(payload, headers = {})
+    # The fully serialized string payload to be sent. The block, if given,
+    # is called as the payload starts going out to a host: once connected,
+    # before the request is written.
+    def report(payload, headers = {}, &sending)
       hosts = determine_hosts
 
       if config.value('compress_payload')
@@ -37,7 +39,7 @@ module ScoutApm
       end
 
       logger.info("Posting payload to #{hosts.inspect}")
-      post_payload(hosts, payload, headers)
+      post_payload(hosts, payload, headers, &sending)
     end
 
     def uri(host)
@@ -75,13 +77,14 @@ module ScoutApm
 
     private
 
-    def post(uri, body, headers = Hash.new)
+    def post(uri, body, headers = Hash.new, &sending)
       response = :connection_failed
       request(uri) do |connection|
         post = Net::HTTP::Post.new( uri.path +
                                     (uri.query ? ('?' + uri.query) : ''),
                                     default_http_headers.merge(headers) )
         post.body = body
+        sending.call if sending
         response = connection.request(post)
       end
       response
@@ -165,10 +168,10 @@ module ScoutApm
       end
     end
 
-    def post_payload(hosts, payload, headers)
+    def post_payload(hosts, payload, headers, &sending)
       Array(hosts).each do |host|
         full_uri = uri(host)
-        response = post(full_uri, payload, headers)
+        response = post(full_uri, payload, headers, &sending)
         unless response && response.is_a?(Net::HTTPSuccess)
           logger.warn "Error on checkin to #{full_uri}: #{response.inspect}"
         end
