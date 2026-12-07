@@ -317,8 +317,11 @@ module ScoutApm
     STOP_TIMEOUT_MARGIN = 1
 
     # How long stopping waits for the worker thread to finish what it is
-    # doing: long enough for one report to Scout to finish or time out. The
-    # metrics are saved before.
+    # doing: long enough for a typical report to Scout to finish or time out.
+    # The timeouts apply to each connect and socket call, so a report that
+    # trickles in, or posts to several hosts, can take longer; it is then cut
+    # off and gives up its claim on the minute, so another process can send
+    # it. The metrics are saved before.
     def stop_timeout
       %w(connect_timeout write_timeout read_timeout).
         map { |name| context.config.value(name) }.inject(:+) + STOP_TIMEOUT_MARGIN

@@ -77,6 +77,8 @@ module ScoutApm
     #     * delete the coordinator
     #   * remove any stale layaway files that may be hanging around.
     #   * Finally unlock and ensure the coordinator file is cleared.
+    #   * if the yield didn't finish (the process exited mid-report), the
+    #     coordinator is removed and the files kept, for another process.
     #
     # If a claim file can't be obtained, return false without doing any work
     # Another process is handling the reporting.
@@ -92,6 +94,7 @@ module ScoutApm
 
       begin
         if f
+          finished = false
           begin
             logger.debug("Obtained Reporting Lock")
 
@@ -101,11 +104,13 @@ module ScoutApm
             rps = files.map{ |layaway| LayawayFile.new(context, layaway).load }.compact
             if rps.any?
               yield rps
+              finished = true
 
               logger.debug("Layaway: Deleting the now-reported files for #{timestamp.to_s}")
               delete_files_for(timestamp) # also removes the coodinator_file
             else
               File.unlink(coordinator_file)
+              finished = true
               logger.debug("Layaway: No files to report")
             end
 
@@ -120,6 +125,7 @@ module ScoutApm
             # Unlock the file when done!
             f.flock(File::LOCK_UN | File::LOCK_NB)
             f.close
+            release_claim(coordinator_file) unless finished
           end
         else
           # Didn't obtain lock, another process is reporting. Return false from this function, but otherwise no work
@@ -127,6 +133,17 @@ module ScoutApm
         end
       end
     end
+
+    # Gives up a claim whose report didn't finish, such as one cut off when
+    # the process exited, so another process reports that minute. Its data
+    # files are kept.
+    def release_claim(coordinator_file)
+      File.unlink(coordinator_file)
+      logger.debug("Layaway: Released the claim on an unfinished report: #{coordinator_file}")
+    rescue => e
+      logger.debug("Layaway: Couldn't release the claim #{coordinator_file}: #{e.message}")
+    end
+    private :release_claim
 
     def delete_files_for(timestamp)
       all_files_for(timestamp).each { |layaway|
