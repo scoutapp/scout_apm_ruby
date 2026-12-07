@@ -368,6 +368,8 @@ class AgentTest < Minitest::Test
           puts "saved: \#{jobs.sort.join(",")}"
         end
 
+        # ActiveSupport 6.1 needs Logger loaded first.
+        require "logger"
         require "active_support"
         require "active_support/core_ext/object/blank"
         require "scout_apm"
