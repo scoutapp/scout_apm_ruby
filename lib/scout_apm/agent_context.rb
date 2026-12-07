@@ -248,10 +248,14 @@ module ScoutApm
     end
 
     # The request data a process collects and reports. Callers hold
-    # @fork_mutex.
+    # @fork_mutex. A Resque job child's store and recorder only forward to
+    # its parent and hold nothing of their own, so a process the job forks
+    # keeps them and forwards too.
     def reset_process_state
-      @store = nil
-      @recorder = nil
+      unless remote_client?
+        @store = nil
+        @recorder = nil
+      end
       @error_buffer = nil
       @request_histograms = nil
       @request_histograms_by_time = nil

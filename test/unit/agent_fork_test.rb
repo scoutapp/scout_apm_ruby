@@ -88,6 +88,54 @@ class AgentForkTest < Minitest::Test
     assert_equal 1, child[:threads]
   end
 
+  # The job forks (Process.fork, the parallel gem): what the grandchild
+  # records goes to the Resque parent as well.
+  def test_a_process_forked_from_a_resque_job_child_reports_through_the_parent
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+
+    grandchild = in_child do
+      agent.context.become_remote_client!("127.0.0.1", 7721)
+      in_child do
+        recorder = agent.context.recorder
+        posted = 0
+        recorder.define_singleton_method(:post) { |_message| posted += 1 }
+        record_request(agent, "Job", "GrandchildJob")
+        {
+          :remote_client => agent.context.remote_client?,
+          :store => agent.context.store.class,
+          :recorder => recorder.class,
+          :posted => posted,
+        }
+      end
+    end
+
+    assert grandchild[:remote_client]
+    assert_equal ScoutApm::FakeStore, grandchild[:store]
+    assert_equal ScoutApm::Remote::Recorder, grandchild[:recorder]
+    assert_equal 1, grandchild[:posted]
+  end
+
+  # Started in the parent, on the thread that forks, and finished in the
+  # child (a fork without a block).
+  def test_a_request_in_flight_when_its_thread_forks_is_recorded_in_the_child
+    agent = build_agent
+    ScoutApm::Agent.stubs(:instance).returns(agent)
+    agent.context.store.track_one!("Instance", "parent", 1)
+    req = ScoutApm::RequestManager.lookup
+    req.start_layer(ScoutApm::Layer.new("Controller", "users/inflight"))
+
+    child = in_child do
+      req.stop_layer
+      { :metrics => metric_names(agent.context.store), :reporting => agent.reporting? }
+    end
+
+    assert_includes child[:metrics], "Controller/users/inflight"
+    refute_includes child[:metrics], "Instance/parent"
+    assert child[:reporting]
+    refute_includes metric_names(agent.context.store), "Controller/users/inflight"
+  end
+
   private
 
   def cpu_sampler(store)

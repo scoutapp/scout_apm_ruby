@@ -72,6 +72,8 @@ module ScoutApm
       @instant_key = nil
       @mem_start = mem_usage
       @recorder = agent_context.recorder
+      # The process the store and recorder belong to. See +stop_request+.
+      @pid = Process.pid
       @real_request = false
       @transaction_id = ScoutApm::Utils::TransactionId.new.to_s
       # The thread this request was created on. ActionController::Live copies the
@@ -262,6 +264,7 @@ module ScoutApm
     # * Send the request off to be stored
     def stop_request
       @stopping = true
+      use_this_processes_store_and_recorder
 
       if @recorder
         @recorder.record!(self)
@@ -543,6 +546,17 @@ module ScoutApm
       @recorder = nil
       @agent_context = nil
     end
+
+    # A request started before a fork and finished in the child records into
+    # the child's store and recorder, not the ones the parent had (which the
+    # child never reports).
+    def use_this_processes_store_and_recorder
+      return if @pid == Process.pid || @agent_context.nil?
+      @pid = Process.pid
+      @recorder = @agent_context.recorder
+      @store = @agent_context.store
+    end
+    private :use_this_processes_store_and_recorder
 
     # Go re-fetch the store based on what the Agent's official one is. Used
     # after hydrating a dumped TrackedRequest
