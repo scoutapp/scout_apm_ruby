@@ -115,7 +115,7 @@ class AgentTest < Minitest::Test
 
   def test_ensure_reporting_waits_for_the_app_to_boot
     agent = build_agent
-    agent.context.instance_variable_set(:@booted, nil)
+    rails_app_initializing(agent)
     Thread.expects(:new).never
 
     refute agent.ensure_reporting
@@ -125,7 +125,7 @@ class AgentTest < Minitest::Test
   # while reporting can't start.
   def test_ensure_reporting_takes_no_lock_while_reporting_cannot_start
     agent = build_agent
-    agent.context.instance_variable_set(:@booted, nil)
+    rails_app_initializing(agent)
     agent.instance_variable_get(:@reporting_mutex).expects(:synchronize).never
 
     refute agent.ensure_reporting
@@ -149,7 +149,7 @@ class AgentTest < Minitest::Test
 
   def test_ensure_reporting_starts_when_scout_was_installed_after_rails_initialized
     agent = build_agent
-    agent.context.instance_variable_set(:@booted, nil)
+    rails_app_initializing(agent)
 
     with_rails_application(stub(:initialized? => true)) do
       assert agent.ensure_reporting
@@ -158,7 +158,7 @@ class AgentTest < Minitest::Test
 
   def test_rack_install_marks_the_app_booted
     agent = build_agent
-    agent.context.instance_variable_set(:@booted, nil)
+    rails_app_initializing(agent)
     ScoutApm::Agent.stubs(:instance).returns(agent)
     Thread.expects(:new).never
 
@@ -622,5 +622,13 @@ class AgentTest < Minitest::Test
     stopper.join
 
     refute agent.background_worker_running?
+  end
+
+  private
+
+  # Installed by the Railtie, before the Rails app's after_initialize.
+  def rails_app_initializing(agent)
+    agent.context.rails_managed!
+    agent.context.instance_variable_set(:@booted, nil)
   end
 end

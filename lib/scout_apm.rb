@@ -229,6 +229,7 @@ if defined?(Rails) && defined?(Rails::VERSION) && defined?(Rails::VERSION::MAJOR
         # has booted and the process does work, so a preloading master never
         # runs agent threads, and the startup report can't load
         # ActiveRecord::Base before the app's initializers run.
+        ScoutApm::Agent.instance.context.rails_managed!
         ScoutApm::Agent.instance.install
         app.config.after_initialize { ScoutApm::Agent.instance.context.booted! }
 
