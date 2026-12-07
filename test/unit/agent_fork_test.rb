@@ -116,12 +116,11 @@ class AgentForkTest < Minitest::Test
     assert_equal 1, grandchild[:posted]
   end
 
-  # Started in the parent, on the thread that forks, and finished in the
-  # child (a fork without a block).
-  def test_a_request_in_flight_when_its_thread_forks_is_recorded_in_the_child
+  # Started in the parent, on the thread that forks, and finished in both
+  # (a fork without a block).
+  def test_a_request_in_flight_when_its_thread_forks_is_recorded_only_by_the_parent
     agent = build_agent
     ScoutApm::Agent.stubs(:instance).returns(agent)
-    agent.context.store.track_one!("Instance", "parent", 1)
     req = ScoutApm::RequestManager.lookup
     req.start_layer(ScoutApm::Layer.new("Controller", "users/inflight"))
 
@@ -129,11 +128,11 @@ class AgentForkTest < Minitest::Test
       req.stop_layer
       { :metrics => metric_names(agent.context.store), :reporting => agent.reporting? }
     end
+    req.stop_layer
 
-    assert_includes child[:metrics], "Controller/users/inflight"
-    refute_includes child[:metrics], "Instance/parent"
-    assert child[:reporting]
-    refute_includes metric_names(agent.context.store), "Controller/users/inflight"
+    refute_includes child[:metrics], "Controller/users/inflight"
+    refute child[:reporting], "the child shouldn't start reporting for it"
+    assert_includes metric_names(agent.context.store), "Controller/users/inflight"
   end
 
   private
