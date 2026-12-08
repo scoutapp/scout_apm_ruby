@@ -6,6 +6,7 @@ require 'scout_apm/context'
 require 'scout_apm/store'
 
 require 'fileutils'
+require 'tmpdir'
 class LayawayTest < Minitest::Test
   def test_directory_uses_DATA_FILE_option
     FileUtils.mkdir_p '/tmp/scout_apm_test/data_file_option'
@@ -80,5 +81,71 @@ class LayawayTest < Minitest::Test
 
     layaway.delete_stale_files(not_stale_time - ScoutApm::Layaway::STALE_AGE)
     assert_equal not_stale_file_names.sort, Dir.glob("#{data_dir}/*data").sort
+  end
+
+  # The process exited while its thread was posting the report, which
+  # kills the thread.
+  def test_an_interrupted_report_releases_its_claim_and_keeps_the_data
+    with_claimable_minute do |layaway, timestamp, data_files, coordinator|
+      reporting = Queue.new
+      thread = Thread.new { layaway.with_claim(timestamp) { reporting << true; sleep } }
+      reporting.pop
+      assert File.exist?(coordinator)
+
+      thread.kill.join
+
+      refute File.exist?(coordinator), "the claim should be released"
+      assert_equal data_files, data_files.select { |f| File.exist?(f) }
+      assert layaway.with_claim(timestamp) { }, "another process can claim it"
+    end
+  end
+
+  # Scout may already have the payload: another process sending the minute
+  # again would count it twice.
+  def test_a_report_cut_off_after_it_was_sent_keeps_its_claim
+    with_claimable_minute do |layaway, timestamp, data_files, coordinator|
+      reporting = Queue.new
+      thread = Thread.new { layaway.with_claim(timestamp) { |_rps, claim| claim.sent!; reporting << true; sleep } }
+      reporting.pop
+
+      thread.kill.join
+
+      assert File.exist?(coordinator), "the claim should be kept"
+      refute layaway.with_claim(timestamp) { }
+    end
+  end
+
+  def test_a_report_that_raises_releases_its_claim
+    with_claimable_minute do |layaway, timestamp, data_files, coordinator|
+      assert_raises(RuntimeError) { layaway.with_claim(timestamp) { raise "boom" } }
+
+      refute File.exist?(coordinator)
+      assert_equal data_files, data_files.select { |f| File.exist?(f) }
+    end
+  end
+
+  def test_a_finished_report_deletes_its_files
+    with_claimable_minute do |layaway, timestamp, data_files, coordinator|
+      assert layaway.with_claim(timestamp) { }
+
+      refute File.exist?(coordinator)
+      assert_empty data_files.select { |f| File.exist?(f) }
+    end
+  end
+
+  private
+
+  def with_claimable_minute
+    Dir.mktmpdir do |dir|
+      context = ScoutApm::AgentContext.new.tap { |c| c.config = make_fake_config("data_file" => dir) }
+      layaway = ScoutApm::Layaway.new(context)
+      timestamp = ScoutApm::StoreReportingPeriodTimestamp.minutes_ago(2)
+      layaway.write_reporting_period(ScoutApm::StoreReportingPeriod.new(timestamp, context))
+      data_files = Dir[File.join(dir, "scout_*.data")]
+      assert_equal 1, data_files.size
+      coordinator = layaway.send(:glob_pattern, timestamp, :coordinator).to_s
+
+      yield layaway, timestamp, data_files, coordinator
+    end
   end
 end

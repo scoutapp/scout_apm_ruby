@@ -42,14 +42,14 @@ module ScoutApm
 
       logger.debug("Attempting to claim #{period_to_report.to_s}")
 
-      did_write = context.layaway.with_claim(period_to_report) do |rps|
+      did_write = context.layaway.with_claim(period_to_report) do |rps, claim|
         logger.debug("Succeeded claiming #{period_to_report.to_s}")
 
         begin
           merged = rps.inject { |memo, rp| memo.merge(rp) }
           logger.debug("Merged #{rps.length} reporting periods, delivering")
           metadata = metadata(merged)
-          deliver_period(merged,metadata)
+          deliver_period(merged, metadata, claim)
           context.extensions.run_periodic_callbacks(merged, metadata)
           true
         rescue => e
@@ -76,7 +76,9 @@ module ScoutApm
       }
     end
 
-    def deliver_period(reporting_period,metadata)
+    # Marks the +claim+ sent as the payload starts going out, so a report
+    # cut off after that keeps its claim and isn't sent twice.
+    def deliver_period(reporting_period, metadata, claim = nil)
       metrics = reporting_period.metrics_payload
       slow_transactions = reporting_period.slow_transactions_payload
       jobs = reporting_period.jobs
@@ -91,7 +93,7 @@ module ScoutApm
       payload = ScoutApm::Serializers::PayloadSerializer.serialize(metadata, metrics, slow_transactions, jobs, slow_jobs, histograms, db_query_metrics, external_service_metrics, traces)
       logger.debug("Sending payload w/ Headers: #{headers.inspect}")
 
-      reporter.report(payload, headers)
+      reporter.report(payload, headers) { claim.sent! if claim }
     rescue => e
       logger.warn "Error on checkin"
       logger.info e.message

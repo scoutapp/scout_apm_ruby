@@ -72,6 +72,8 @@ module ScoutApm
       @instant_key = nil
       @mem_start = mem_usage
       @recorder = agent_context.recorder
+      # See +forked_since_started?+.
+      @pid = Process.pid
       @real_request = false
       @transaction_id = ScoutApm::Utils::TransactionId.new.to_s
       # The thread this request was created on. ActionController::Live copies the
@@ -155,7 +157,11 @@ module ScoutApm
     end
 
     def real_request!
+      return if @real_request
       @real_request = true
+      # Reporting starts in a process when its first request or job starts
+      # (or, failing that, when one is recorded).
+      ensure_background_worker unless forked_since_started?
     end
 
     # Have we seen a "controller" or "job" layer so far?
@@ -258,6 +264,7 @@ module ScoutApm
     # * Send the request off to be stored
     def stop_request
       @stopping = true
+      return if forked_since_started?
 
       if @recorder
         @recorder.record!(self)
@@ -403,12 +410,10 @@ module ScoutApm
       @layer_finder ||= LayerConverters::FindLayerByType.new(self)
     end
 
-    # Ensure the background worker thread is up & running - a fallback if other
-    # detection doesn't achieve this at boot.
     def ensure_background_worker
-      agent = ScoutApm::Agent.instance
-      agent.start
+      ScoutApm::Agent.instance.ensure_reporting
     rescue => e
+      ScoutApm::Agent.instance.context.logger.debug("Failed to start reporting: #{e.message}") rescue nil
       true
     end
 
@@ -541,6 +546,13 @@ module ScoutApm
       @recorder = nil
       @agent_context = nil
     end
+
+    # True in a child forked while this request was in progress. The child
+    # drops its copy: the parent records the request.
+    def forked_since_started?
+      @pid != Process.pid
+    end
+    private :forked_since_started?
 
     # Go re-fetch the store based on what the Agent's official one is. Used
     # after hydrating a dumped TrackedRequest

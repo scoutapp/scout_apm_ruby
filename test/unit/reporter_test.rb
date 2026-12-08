@@ -126,4 +126,45 @@ class ReporterTest < Minitest::Test
     assert_equal 5, http.read_timeout
     assert_equal 5, http.write_timeout if http.respond_to?(:write_timeout)
   end
+
+  # Lets a caller tell a report cut off while connecting (nothing sent)
+  # from one cut off while sending.
+  def test_report_calls_the_block_once_connected_before_writing_the_payload
+    server = TCPServer.new('127.0.0.1', 0)
+    events = Queue.new
+    accepting = Thread.new do
+      client = server.accept
+      client.gets # the request line
+      events << :received
+      length = 0
+      while (line = client.gets) && line != "\r\n"
+        length = line.split(':').last.to_i if line =~ /\Acontent-length:/i
+      end
+      client.read(length)
+      client.write "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+      client.close
+    end
+    reporter = reporter_for('host' => "http://127.0.0.1:#{server.addr[1]}", 'key' => 'test-key', 'name' => 'test-app')
+    reporter.context.environment.stubs(:application_name).returns('test-app')
+
+    reporter.report("payload") { events << :sending }
+    accepting.join(5)
+
+    assert_equal [:sending, :received], events.size.times.map { events.pop }
+  ensure
+    server.close if server
+  end
+
+  def test_report_doesnt_call_the_block_when_it_cant_connect
+    server = TCPServer.new('127.0.0.1', 0)
+    port = server.addr[1]
+    server.close # nothing listens on the port now
+    reporter = reporter_for('host' => "http://127.0.0.1:#{port}", 'key' => 'test-key')
+    reporter.context.environment.stubs(:application_name).returns('test-app')
+    called = false
+
+    reporter.report("payload") { called = true }
+
+    refute called
+  end
 end

@@ -20,7 +20,15 @@ module ScoutApm
       end
 
       def present?
-        defined?(::Puma) && (File.basename($0) =~ /\Apuma/)
+        return false unless defined?(::Puma)
+        return true if File.basename($0) =~ /\Apuma/
+        # `bin/rails server` runs Puma through its Rack handler, so $0 is
+        # "rails". Once Puma is running, its Launcher exists. (Not while the
+        # app boots: detection is repeated before the startup report.)
+        !::Puma.autoload?(:Launcher) && defined?(::Puma::Launcher) &&
+          ObjectSpace.each_object(::Puma::Launcher).any?
+      rescue
+        false
       end
 
       # Puma::UserFileDefaultOptions exposes `options` based on three underlying
@@ -59,7 +67,7 @@ module ScoutApm
             # Puma < 7 uses a raw block
             Proc.new do
               logger.info "Installing Puma worker loop."
-              ScoutApm::Agent.instance.start_background_worker
+              ScoutApm::Agent.instance.start
             end
           else
             # Puma >= 7 uses the structured hook format:
@@ -67,7 +75,7 @@ module ScoutApm
             {
               block: Proc.new {
                 logger.info "Installing Puma worker loop."
-                ScoutApm::Agent.instance.start_background_worker
+                ScoutApm::Agent.instance.start
               },
               id: nil,
               cluster_only: false

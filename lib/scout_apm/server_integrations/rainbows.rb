@@ -26,7 +26,7 @@ module ScoutApm
         Rainbows::HttpServer.class_eval do
           old = instance_method(:worker_loop)
           define_method(:worker_loop) do |worker|
-            ScoutApm::Agent.instance.start_background_worker
+            ScoutApm::Agent.instance.start
             old.bind(self).call(worker)
           end
         end
