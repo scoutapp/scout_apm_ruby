@@ -1,5 +1,7 @@
 # Pending
 
+- Keep backtraces on Ruby 3.4 and newer. Ruby 3.4 writes backtrace frames as `'block in User#save'` instead of `` `block in save' ``, which detailed traces couldn't parse, so slow spans lost their backtrace in the trace Timeline and frames in the trace Summary showed no method name. The agent now sends frames in the pre-3.4 format on every Ruby, and skips a frame it can't parse instead of dropping the whole backtrace
+
 # 7.1.0
 
 This release changes when the agent starts. It no longer starts threads or makes network calls while the app boots: each process starts reporting once it has booted and does work, such as its first request or job, or an app server or job framework hook. A process that is idle sends nothing until then, so where no such hook applies, a deploy shows up in Scout with the first traffic. It also adds timeouts to the reporting HTTP connection.
