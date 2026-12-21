@@ -52,13 +52,15 @@ module ScoutApm
       end
 
       def call(env)
-        rack_response = @app.call(env)
-        begin
-          DevTraceResponseManipulator.new(env, rack_response).call
-        rescue Exception => e
-          # If anything went wrong at all, just bail out and return the unmodified response.
-          ScoutApm::Agent.instance.context.logger.debug("DevTrace: Raised an exception: #{e.message}, #{e.backtrace}")
-          rack_response
+        ScoutApm::Utils::BacktraceDebug.around_request(env) do
+          rack_response = @app.call(env)
+          begin
+            DevTraceResponseManipulator.new(env, rack_response).call
+          rescue Exception => e
+            # If anything went wrong at all, just bail out and return the unmodified response.
+            ScoutApm::Agent.instance.context.logger.debug("DevTrace: Raised an exception: #{e.message}, #{e.backtrace}")
+            rack_response
+          end
         end
       end
     end

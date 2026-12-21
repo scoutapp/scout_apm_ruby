@@ -3,17 +3,18 @@ require 'tempfile'
 
 class BacktraceDebugTest < Minitest::Test
   Debug = ScoutApm::Utils::BacktraceDebug
+  VARS = %w[SCOUT_BACKTRACE_DEBUG SCOUT_BACKTRACE_DEBUG_FILE SCOUT_BACKTRACE_DEBUG_LIMIT SCOUT_BACKTRACE_DEBUG_STDOUT].freeze
 
   def setup
     @file = Tempfile.new("bt-debug")
-    @env = ENV.to_h.slice('SCOUT_BACKTRACE_DEBUG', 'SCOUT_BACKTRACE_DEBUG_FILE', 'SCOUT_BACKTRACE_DEBUG_LIMIT')
+    @env = ENV.to_h.slice(*VARS)
     ENV['SCOUT_BACKTRACE_DEBUG'] = 'true'
     ENV['SCOUT_BACKTRACE_DEBUG_FILE'] = @file.path
     Debug.reset!
   end
 
   def teardown
-    %w[SCOUT_BACKTRACE_DEBUG SCOUT_BACKTRACE_DEBUG_FILE SCOUT_BACKTRACE_DEBUG_LIMIT].each { |k| ENV.delete(k) }
+    VARS.each { |k| ENV.delete(k) }
     @env.each { |k, v| ENV[k] = v }
     Debug.reset!
     @file.close!
@@ -84,5 +85,100 @@ class BacktraceDebugTest < Minitest::Test
     5.times { Debug.decision(request, layer(exclusive: 0.9), false, 0.5) }
 
     assert_equal ["environment", "decision", "decision", "limit_reached"], events.map { |e| e["event"] }
+  end
+
+  ################################################################################
+  # DevTrace
+
+  def with_dev_trace(on)
+    ScoutApm::Agent.instance.context.stubs(:dev_trace_enabled?).returns(on)
+    Debug.reset!
+  end
+
+  def test_dev_trace_turns_it_on_with_screen_output_and_a_file_under_log
+    ENV.delete('SCOUT_BACKTRACE_DEBUG')
+    ENV.delete('SCOUT_BACKTRACE_DEBUG_FILE')
+    with_dev_trace(true)
+
+    assert_equal true, Debug.enabled?
+    assert_equal true, Debug.stdout?
+    assert_equal File.join(ScoutApm::Agent.instance.context.environment.root.to_s, "log", "scout_backtrace_debug.jsonl"), Debug.file_path
+    assert_equal 2000, Debug.send(:limit)
+  end
+
+  def test_dev_trace_can_be_overridden
+    ENV['SCOUT_BACKTRACE_DEBUG'] = 'false'
+    with_dev_trace(true)
+    assert_equal false, Debug.enabled?
+
+    ENV['SCOUT_BACKTRACE_DEBUG'] = 'true'
+    ENV['SCOUT_BACKTRACE_DEBUG_STDOUT'] = 'false'
+    ENV['SCOUT_BACKTRACE_DEBUG_FILE'] = ''
+    with_dev_trace(true)
+    assert_equal false, Debug.stdout?
+    assert_nil Debug.file_path
+  end
+
+  def test_without_dev_trace_it_stays_off_and_quiet
+    ENV.delete('SCOUT_BACKTRACE_DEBUG')
+    ENV.delete('SCOUT_BACKTRACE_DEBUG_FILE')
+    with_dev_trace(false)
+
+    assert_equal false, Debug.enabled?
+    assert_equal false, Debug.stdout?
+    assert_nil Debug.file_path
+  end
+
+  def test_prints_to_stdout_when_asked
+    ENV['SCOUT_BACKTRACE_DEBUG_STDOUT'] = 'true'
+    Debug.reset!
+    out, _ = capture_io { Debug.span_backtrace(layer, [], ["weird"]) }
+
+    assert_match(/\[Scout Backtrace Debug\] environment /, out)
+    assert_match(/\[Scout Backtrace Debug\] span_bt .*"skipped":1/, out)
+  end
+
+  def verdict_for(&block)
+    Debug.around_request("REQUEST_METHOD" => "GET", "PATH_INFO" => "/tickets", &block)
+    events.select { |e| e["event"] == "request" }.last
+  end
+
+  def test_request_verdict_good
+    request = stub(backtrace_skip_reason: "x")
+    v = verdict_for do
+      Debug.decision(request, layer(backtrace: ["a"]), true, 0.05)
+      Debug.summary_backtrace(layer, ["x"], ["app/models/user.rb:12:in `save'"])
+      Debug.span_backtrace(layer, [{ "function" => "save" }], [])
+    end
+
+    assert_equal "GET /tickets", v["request"]
+    assert_equal "GOOD", v["verdict"]
+  end
+
+  def test_request_verdict_bad_on_ruby_34_frames
+    request = stub(backtrace_skip_reason: "x")
+    v = verdict_for do
+      Debug.decision(request, layer(backtrace: ["a"]), true, 0.05)
+      Debug.summary_backtrace(layer, ["x"], ["app/models/user.rb:12:in 'User#save'"])
+      Debug.span_backtrace(layer, [], [])
+    end
+
+    assert_match(/\ABAD: /, v["verdict"])
+    assert_match(/no method name/, v["verdict"])
+    assert_match(/no Timeline backtrace/, v["verdict"])
+  end
+
+  def test_request_verdict_when_nothing_was_slow
+    request = stub(backtrace_skip_reason: "under_threshold")
+    v = verdict_for { Debug.decision(request, layer(exclusive: 0.9), false, 0.5) }
+
+    assert_match(/\ANO BACKTRACES/, v["verdict"])
+  end
+
+  def test_around_request_is_a_passthrough_when_off
+    ENV['SCOUT_BACKTRACE_DEBUG'] = 'false'
+    Debug.reset!
+    assert_equal :response, Debug.around_request({}) { :response }
+    assert_nil Thread.current[:scout_backtrace_debug]
   end
 end

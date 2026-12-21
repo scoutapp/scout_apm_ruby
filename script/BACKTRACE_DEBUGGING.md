@@ -30,6 +30,39 @@ lost backtraces at the same time is almost certainly this.
 This branch rewrites 3.4-style frames into the old form before they leave the
 agent, so both parsers work on any Ruby.
 
+## 0. Check locally first, with DevTrace
+
+Use the `ruby34-backtraces-devtrace` branch in development:
+
+```ruby
+# Gemfile
+gem 'scout_apm', git: 'https://github.com/scoutapp/scout_apm_ruby', branch: 'ruby34-backtraces-devtrace'
+```
+
+```sh
+SCOUT_DEV_TRACE=true bin/rails server
+```
+
+With DevTrace on, the debug logging below switches itself on (no other
+variables needed). It prints every event in the `rails server` terminal,
+writes the same events to `log/scout_backtrace_debug.jsonl`, and after each
+page load prints one verdict:
+
+```
+[Scout Backtrace Debug] request GET /tickets: GOOD  {"slow_layers":1,"captured":1,...}
+[Scout Backtrace Debug] request GET /reports: !! BAD: Summary frames have no method name the server can read; no Timeline backtrace kept (2 spans)
+[Scout Backtrace Debug] request GET /: !! NO BACKTRACES: no layer was slow enough (threshold 0.05s) or an N+1
+```
+
+DevTrace lowers the backtrace threshold to 0.05 s, so most pages that touch
+the database produce one. Open a few slow pages and read the verdicts; the
+events above each verdict say why. `SCOUT_BACKTRACE_DEBUG=false` turns it off,
+`SCOUT_BACKTRACE_DEBUG_STDOUT=false` keeps it out of the terminal, and
+`SCOUT_BACKTRACE_DEBUG_FILE=` (empty) skips the file.
+
+Lines logged outside a request (a `Middleware/Summary` layer with `kept: 0`)
+are normal: that layer only contains Rack and gem frames.
+
 ## 1. Try the branch
 
 ```ruby
@@ -53,6 +86,7 @@ Off unless enabled. Set on the app processes:
 | `SCOUT_BACKTRACE_DEBUG=true` | Log to the Scout agent log at INFO, lines starting `[Scout Backtrace Debug]` |
 | `SCOUT_BACKTRACE_DEBUG_FILE=/tmp/scout_bt.jsonl` | Also append one JSON object per line to this file |
 | `SCOUT_BACKTRACE_DEBUG_LIMIT=200` | Per-process cap on per-layer events (default 200). Summaries continue after it |
+| `SCOUT_BACKTRACE_DEBUG_STDOUT=true` | Also print every event to standard output |
 
 Events, in the order you'll want to read them:
 
