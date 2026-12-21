@@ -189,9 +189,15 @@ class BacktraceParserTest < Minitest::Test
     "app/models/user.rb:12:in 'block in User#save'" => "app/models/user.rb:12:in `block in save'",
     "app/models/user.rb:12:in 'block (2 levels) in Admin::User.import'" => "app/models/user.rb:12:in `block (2 levels) in import'",
     "app/models/user.rb:12:in 'Integer#+'" => "app/models/user.rb:12:in `+'",
+    "app/models/user.rb:12:in 'Comparable#<=>'" => "app/models/user.rb:12:in `<=>'",
     "app/models/user.rb:12:in 'User#valid?'" => "app/models/user.rb:12:in `valid?'",
     "app/models/user.rb:12:in 'User#[]='" => "app/models/user.rb:12:in `[]='",
+    # Owners Ruby 3.4 and 4.0 don't write (they leave anonymous and
+    # singleton-class owners out), stripped anyway.
     "app/models/user.rb:12:in '#<Class:0x000000012345>#call'" => "app/models/user.rb:12:in `call'",
+    "app/models/user.rb:12:in 'Foo::<Class:Bar>#x'" => "app/models/user.rb:12:in `x'",
+    "app/models/user.rb:12:in '#<Class:#<Foo:0x1>>.meth'" => "app/models/user.rb:12:in `meth'",
+    "app/models/user.rb:12:in 'block in Foo::<Class:Bar>#x'" => "app/models/user.rb:12:in `block in x'",
     "app/models/user.rb:12:in 'helper'" => "app/models/user.rb:12:in `helper'",
     "app/models/user.rb:12:in '<main>'" => "app/models/user.rb:12:in `<main>'",
     "app/models/user.rb:12:in '<class:User>'" => "app/models/user.rb:12:in `<class:User>'",

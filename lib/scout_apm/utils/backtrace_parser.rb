@@ -53,9 +53,11 @@ module ScoutApm
       # Code evaluated at line 0 has no line number on any Ruby:
       # "app/models/user.rb:in '<main>'".
       RUBY34_FRAME = /\A(.*):in '(.*)'\z/
-      # The owner Ruby 3.4 puts before the method: "User#", "Admin::User.",
-      # "#<Class:0x000...>#". Only stripped from the last label segment.
-      RUBY34_OWNER = /(\A|\bin )(?:#<[^>]*>|[^\s#.<])+[#.](?=\S+\z)/
+      # The owner Ruby 3.4 puts before the method: "User#", "Admin::User.".
+      # Ruby 3.4 and 4.0 leave anonymous and singleton-class owners out of
+      # the label, but "#<Class:0x...>#" or "Foo::<Class:Bar>#" are stripped
+      # too in case one turns up. Only stripped from the last label segment.
+      RUBY34_OWNER = /(\A|\bin )(?:#?<[^>]*>|[^\s#.<])+[#.](?=\S+\z)/
 
       def self.legacy_frame(frame)
         m = frame.match(RUBY34_FRAME)
