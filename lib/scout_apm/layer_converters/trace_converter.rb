@@ -130,6 +130,10 @@ module ScoutApm
         return result
       end
 
+      # file, optional ":line", optional ":in `method'" (or 'method'). Code
+      # evaluated at line 0 has no line number in its frames.
+      FRAME = /\A(.*?)(?::(\d+))?(?::in [`'](.*)')?\z/
+
       # Take an array of ruby backtrace lines and split it into an array of hashes like:
       # ["/Users/cschneid/.rvm/rubies/ruby-2.2.7/lib/ruby/2.2.0/irb/workspace.rb:86:in `eval'", ...]
       #    turns into:
@@ -140,20 +144,19 @@ module ScoutApm
       # },
       # ]
       #
-      # A frame that doesn't parse is skipped rather than raising: the caller
-      # rescues to nil, so one odd frame used to drop the whole backtrace.
-      FRAME = /\A(.*):(\d+)(?::in [`'](.*)')?\z/
-
+      # A frame with neither a line number nor a method is skipped rather than
+      # raising: the caller rescues to nil, so one odd frame used to drop the
+      # whole backtrace.
       def backtrace_parser(lines)
         bt = ScoutApm::Utils::BacktraceParser.new(lines).call
 
         bt.map do |line|
           match = line.match(FRAME)
-          next unless match
+          next unless match && (match[2] || match[3])
 
           {
             "file" => match[1],
-            "line" => match[2],
+            "line" => match[2] || "0",
             "function" => match[3],
           }
         end.compact

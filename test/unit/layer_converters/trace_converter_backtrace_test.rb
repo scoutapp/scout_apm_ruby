@@ -23,15 +23,31 @@ class TraceConverterBacktraceTest < Minitest::Test
     ], frames
   end
 
-  def test_a_frame_without_a_method_keeps_the_rest_of_the_backtrace
+  def test_a_frame_without_a_method_is_kept_without_a_function
+    frames = parse(["#{root}/app/models/user.rb:12"])
+
+    assert_equal [{ "file" => "app/models/user.rb", "line" => "12", "function" => nil }], frames
+  end
+
+  # Code evaluated at line 0 has no line number, on any Ruby.
+  def test_a_frame_without_a_line_number_is_kept_at_line_0
     frames = parse([
-      "#{root}/app/models/user.rb:12",
-      "#{root}/app/models/user.rb:20:in `save'",
+      "#{root}/app/models/user.rb:in `<main>'",
+      "#{root}/app/models/user.rb:in 'User#save'",
     ])
 
     assert_equal [
-      { "file" => "app/models/user.rb", "line" => "12", "function" => nil },
-      { "file" => "app/models/user.rb", "line" => "20", "function" => "save" },
+      { "file" => "app/models/user.rb", "line" => "0", "function" => "<main>" },
+      { "file" => "app/models/user.rb", "line" => "0", "function" => "save" },
     ], frames
+  end
+
+  def test_a_frame_that_does_not_parse_is_skipped_and_the_rest_kept
+    frames = parse([
+      "#{root}/app/models/odd.rb",
+      "#{root}/app/models/user.rb:20:in `save'",
+    ])
+
+    assert_equal [{ "file" => "app/models/user.rb", "line" => "20", "function" => "save" }], frames
   end
 end

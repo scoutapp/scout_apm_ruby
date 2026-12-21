@@ -188,7 +188,6 @@ class BacktraceParserTest < Minitest::Test
     "app/models/user.rb:12:in 'User#save'" => "app/models/user.rb:12:in `save'",
     "app/models/user.rb:12:in 'block in User#save'" => "app/models/user.rb:12:in `block in save'",
     "app/models/user.rb:12:in 'block (2 levels) in Admin::User.import'" => "app/models/user.rb:12:in `block (2 levels) in import'",
-    "app/models/user.rb:12:in 'rescue in User#save'" => "app/models/user.rb:12:in `rescue in save'",
     "app/models/user.rb:12:in 'Integer#+'" => "app/models/user.rb:12:in `+'",
     "app/models/user.rb:12:in 'User#valid?'" => "app/models/user.rb:12:in `valid?'",
     "app/models/user.rb:12:in 'User#[]='" => "app/models/user.rb:12:in `[]='",
@@ -197,8 +196,12 @@ class BacktraceParserTest < Minitest::Test
     "app/models/user.rb:12:in '<main>'" => "app/models/user.rb:12:in `<main>'",
     "app/models/user.rb:12:in '<class:User>'" => "app/models/user.rb:12:in `<class:User>'",
     "app/models/user.rb:12:in 'block in <class:User>'" => "app/models/user.rb:12:in `block in <class:User>'",
+    # Code evaluated at line 0 has no line number.
+    "app/models/user.rb:in 'User#save'" => "app/models/user.rb:in `save'",
+    "app/models/user.rb:in '<main>'" => "app/models/user.rb:in `<main>'",
     # Already in the old format, or no method at all: left alone.
     "app/models/user.rb:12:in `save'" => "app/models/user.rb:12:in `save'",
+    "app/models/user.rb:12:in `rescue in save'" => "app/models/user.rb:12:in `rescue in save'",
     "app/models/user.rb:12" => "app/models/user.rb:12",
   }
 
@@ -208,21 +211,32 @@ class BacktraceParserTest < Minitest::Test
     end
   end
 
-  # A frame from the Ruby running the tests, whatever its version, comes out in
-  # the old format with the method name the server parses (/:in\s`(\w+)/).
-  def test_frames_from_this_ruby_come_out_in_the_old_format
-    file = "#{root}/app/models/backtrace_probe.rb"
-    probe = Class.new do
-      eval(<<-RUBY, binding, file, 1)
-        def capture
-          [1].map { caller(0, 2) }.first
-        end
-      RUBY
+  # Frames from the Ruby running the tests, whatever its version, come out in
+  # the old format, with the method name the server reads (/:in\s`(\w+)/).
+  # A named module, so on Ruby 3.4+ the raw frames carry an owner to strip.
+  module BacktraceProbe; end
+  BacktraceProbe.module_eval(<<-RUBY, "/Users/scout/secret-next-big-thing/current/app/models/backtrace_probe.rb", 1)
+    def self.direct
+      caller(0, 1)
     end
 
-    result = ScoutApm::Utils::BacktraceParser.new(probe.new.capture, root).call
+    def self.in_block
+      [1].map { caller(0, 1) }.first
+    end
+  RUBY
 
-    assert_equal "app/models/backtrace_probe.rb:2:in `block in capture'", result.first
-    assert_equal "capture", result.first[/:in\s`block in (\w+)/, 1]
+  def test_frames_from_this_ruby_come_out_in_the_old_format
+    raw = BacktraceProbe.direct + BacktraceProbe.in_block
+    if RUBY_VERSION >= "3.4"
+      assert_match(/:in 'BacktraceParserTest::BacktraceProbe\.direct'\z/, raw[0])
+    end
+
+    result = ScoutApm::Utils::BacktraceParser.new(raw, root).call
+
+    assert_equal [
+      "app/models/backtrace_probe.rb:2:in `direct'",
+      "app/models/backtrace_probe.rb:6:in `block in in_block'",
+    ], result
+    assert_equal "direct", result[0][/:in\s`(\w+)/, 1]
   end
 end

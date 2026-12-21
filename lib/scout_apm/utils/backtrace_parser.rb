@@ -43,12 +43,16 @@ module ScoutApm
       #   Ruby 3.3:  app/models/user.rb:12:in `block in save'
       #   Ruby 3.4:  app/models/user.rb:12:in 'block in User#save'
       #
-      # Scout parses frames as the old format (the agent's detailed trace
-      # converter and the server both expect the backtick, and a bare method
-      # name), so on Ruby 3.4+ the method names went missing and detailed
-      # trace backtraces were dropped. Rewrite 3.4-style frames into exactly
-      # what older Rubies produced, so the payload is the same on every Ruby.
-      RUBY34_FRAME = /\A(.*:\d+):in '(.*)'\z/
+      # Scout's server reads the method name from the old format (a backtick,
+      # then a bare method name), and agents before this change dropped
+      # detailed trace backtraces they couldn't parse. So rewrite 3.4-style
+      # frames into the pre-3.4 format, and the payload looks the same on
+      # every Ruby. (3.4 also stopped writing "rescue in" and "ensure in"
+      # labels; those frames name the method itself, which is fine.)
+      #
+      # Code evaluated at line 0 has no line number on any Ruby:
+      # "app/models/user.rb:in '<main>'".
+      RUBY34_FRAME = /\A(.*):in '(.*)'\z/
       # The owner Ruby 3.4 puts before the method: "User#", "Admin::User.",
       # "#<Class:0x000...>#". Only stripped from the last label segment.
       RUBY34_OWNER = /(\A|\bin )(?:#<[^>]*>|[^\s#.<])+[#.](?=\S+\z)/
@@ -57,7 +61,7 @@ module ScoutApm
         m = frame.match(RUBY34_FRAME)
         return frame unless m
 
-        label = m[2].sub(RUBY34_OWNER) { $1 }
+        label = m[2].sub(RUBY34_OWNER, '\1')
         "#{m[1]}:in `#{label}'"
       end
     end
