@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Find the commit in YOUR APP's history where Scout backtraces (or their method
+# names) went missing. Run from the app's repository:
+#
+#   git bisect start <first-bad-commit-or-HEAD> <a-commit-where-it-worked>
+#   git bisect run /path/to/scout_apm_ruby/script/bisect_backtraces
+#   git bisect reset
+#
+# At each step it installs that commit's bundle with that commit's Ruby
+# (.ruby-version via rbenv, rvm, mise/asdf or chruby, whichever is installed)
+# and runs script/backtrace_check.rb through `bin/rails runner`. It only reads
+# your code; it doesn't start the server or send anything to Scout.
+#
+# To try it on one commit without bisecting, run it with no git bisect at all.
+#
+# Environment:
+#   RAILS_ENV          defaults to development
+#   BISECT_VERBOSE=1   show bundle install output
+
+set -u
+
+here="$(cd "$(dirname "$0")" && pwd)"
+check="$here/backtrace_check.rb"
+export RAILS_ENV="${RAILS_ENV:-development}"
+
+ruby_version=""
+[ -f .ruby-version ] && ruby_version="$(tr -d '[:space:]' < .ruby-version)"
+ruby_version="${ruby_version#ruby-}"
+
+# bundle install may rewrite the tracked Gemfile.lock, which would stop git
+# bisect checking out the next commit. Put it back however this step ends.
+trap 'git checkout -q -- Gemfile.lock 2>/dev/null' EXIT
+
+run() {
+  if [ -n "$ruby_version" ] && command -v rbenv >/dev/null 2>&1; then
+    RBENV_VERSION="$ruby_version" rbenv exec "$@"
+  elif [ -n "$ruby_version" ] && [ -x "$HOME/.rvm/bin/rvm" ]; then
+    rvm_silence_path_mismatch_check_flag=1 "$HOME/.rvm/bin/rvm" "$ruby_version" do "$@"
+  elif [ -n "$ruby_version" ] && command -v mise >/dev/null 2>&1; then
+    mise exec "ruby@$ruby_version" -- "$@"
+  elif [ -n "$ruby_version" ] && command -v asdf >/dev/null 2>&1; then
+    ASDF_RUBY_VERSION="$ruby_version" "$@"
+  elif [ -n "$ruby_version" ] && [ -f /usr/local/share/chruby/chruby.sh ]; then
+    bash -c 'source /usr/local/share/chruby/chruby.sh && chruby "$0" && shift && exec "$@"' "$ruby_version" "$@"
+  else
+    "$@"
+  fi
+}
+
+commit="$(git rev-parse --short HEAD 2>/dev/null || echo '?')"
+echo "=== $commit (ruby ${ruby_version:-as installed})"
+
+if [ "${BISECT_VERBOSE:-0}" = "1" ]; then
+  run bundle install || { echo "SKIP: bundle install failed"; exit 125; }
+else
+  run bundle install --quiet >/dev/null 2>&1 || { echo "SKIP: bundle install failed (BISECT_VERBOSE=1 to see why)"; exit 125; }
+fi
+
+runner="bin/rails"
+[ -x "$runner" ] || runner="rails"
+out="$(run bundle exec "$runner" runner "$check" 2>&1)"
+code=$?
+printf '%s\n' "$out" | tail -25
+
+case "$code" in
+  0) exit 0 ;;   # good
+  1) exit 1 ;;   # bad
+  *) echo "SKIP: the check couldn't run (exit $code)"; exit 125 ;;
+esac
