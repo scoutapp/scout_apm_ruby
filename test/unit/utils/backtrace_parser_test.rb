@@ -180,4 +180,69 @@ class BacktraceParserTest < Minitest::Test
     assert_equal false, (result[1] =~ %r|components/shared/helpers.rb|).nil?
     assert_equal false, (result[2] =~ %r|plugins/analytics/tracker.rb|).nil?
   end
+
+  ################################################################################
+  # Ruby 3.4 frame format
+
+  LEGACY_FRAMES = {
+    "app/models/user.rb:12:in 'User#save'" => "app/models/user.rb:12:in `save'",
+    "app/models/user.rb:12:in 'block in User#save'" => "app/models/user.rb:12:in `block in save'",
+    "app/models/user.rb:12:in 'block (2 levels) in Admin::User.import'" => "app/models/user.rb:12:in `block (2 levels) in import'",
+    "app/models/user.rb:12:in 'Integer#+'" => "app/models/user.rb:12:in `+'",
+    "app/models/user.rb:12:in 'Comparable#<=>'" => "app/models/user.rb:12:in `<=>'",
+    "app/models/user.rb:12:in 'User#valid?'" => "app/models/user.rb:12:in `valid?'",
+    "app/models/user.rb:12:in 'User#[]='" => "app/models/user.rb:12:in `[]='",
+    # Owners Ruby 3.4 and 4.0 don't write (they leave anonymous and
+    # singleton-class owners out), stripped anyway.
+    "app/models/user.rb:12:in '#<Class:0x000000012345>#call'" => "app/models/user.rb:12:in `call'",
+    "app/models/user.rb:12:in 'Foo::<Class:Bar>#x'" => "app/models/user.rb:12:in `x'",
+    "app/models/user.rb:12:in '#<Class:#<Foo:0x1>>.meth'" => "app/models/user.rb:12:in `meth'",
+    "app/models/user.rb:12:in 'block in Foo::<Class:Bar>#x'" => "app/models/user.rb:12:in `block in x'",
+    "app/models/user.rb:12:in 'helper'" => "app/models/user.rb:12:in `helper'",
+    "app/models/user.rb:12:in '<main>'" => "app/models/user.rb:12:in `<main>'",
+    "app/models/user.rb:12:in '<class:User>'" => "app/models/user.rb:12:in `<class:User>'",
+    "app/models/user.rb:12:in 'block in <class:User>'" => "app/models/user.rb:12:in `block in <class:User>'",
+    # Code evaluated at line 0 has no line number.
+    "app/models/user.rb:in 'User#save'" => "app/models/user.rb:in `save'",
+    "app/models/user.rb:in '<main>'" => "app/models/user.rb:in `<main>'",
+    # Already in the old format, or no method at all: left alone.
+    "app/models/user.rb:12:in `save'" => "app/models/user.rb:12:in `save'",
+    "app/models/user.rb:12:in `rescue in save'" => "app/models/user.rb:12:in `rescue in save'",
+    "app/models/user.rb:12" => "app/models/user.rb:12",
+  }
+
+  def test_legacy_frame_rewrites_ruby_34_frames_to_the_old_format
+    LEGACY_FRAMES.each do |frame, expected|
+      assert_equal expected, ScoutApm::Utils::BacktraceParser.legacy_frame(frame), frame
+    end
+  end
+
+  # Frames from the Ruby running the tests, whatever its version, come out in
+  # the old format, with the method name the server reads (/:in\s`(\w+)/).
+  # A named module, so on Ruby 3.4+ the raw frames carry an owner to strip.
+  module BacktraceProbe; end
+  BacktraceProbe.module_eval(<<-RUBY, "/Users/scout/secret-next-big-thing/current/app/models/backtrace_probe.rb", 1)
+    def self.direct
+      caller(0, 1)
+    end
+
+    def self.in_block
+      [1].map { caller(0, 1) }.first
+    end
+  RUBY
+
+  def test_frames_from_this_ruby_come_out_in_the_old_format
+    raw = BacktraceProbe.direct + BacktraceProbe.in_block
+    if Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4")
+      assert_match(/:in 'BacktraceParserTest::BacktraceProbe\.direct'\z/, raw[0])
+    end
+
+    result = ScoutApm::Utils::BacktraceParser.new(raw, root).call
+
+    assert_equal [
+      "app/models/backtrace_probe.rb:2:in `direct'",
+      "app/models/backtrace_probe.rb:6:in `block in in_block'",
+    ], result
+    assert_equal "direct", result[0][/:in\s`(\w+)/, 1]
+  end
 end
