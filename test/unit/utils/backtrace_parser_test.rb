@@ -233,7 +233,7 @@ class BacktraceParserTest < Minitest::Test
 
   def test_frames_from_this_ruby_come_out_in_the_old_format
     raw = BacktraceProbe.direct + BacktraceProbe.in_block
-    if RUBY_VERSION >= "3.4"
+    if Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4")
       assert_match(/:in 'BacktraceParserTest::BacktraceProbe\.direct'\z/, raw[0])
     end
 
