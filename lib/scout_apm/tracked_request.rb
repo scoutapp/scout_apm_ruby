@@ -144,8 +144,13 @@ module ScoutApm
       # This must be called before checking if a backtrace should be collected as the call count influences our capture logic.
       # We call `#update_call_counts in stop layer to ensure the layer has a final desc. Layer#desc is updated during the AR instrumentation flow.
       update_call_counts!(layer)
+      captured = false
       if capture_backtrace?(layer)
         layer.capture_backtrace!
+        captured = true
+      end
+      if ScoutApm::Utils::BacktraceDebug.enabled?
+        ScoutApm::Utils::BacktraceDebug.decision(self, layer, captured, backtrace_threshold)
       end
 
 
@@ -200,6 +205,17 @@ module ScoutApm
 
       # Don't capture otherwise
       false
+    end
+
+    # Why capture_backtrace? said no, for ScoutApm::Utils::BacktraceDebug.
+    # Mirrors the checks above, in the same order.
+    def backtrace_skip_reason(layer)
+      return "ignoring_request" if ignoring_request?
+      return "already_had_backtrace" if layer.backtrace
+      return "type_never_captured (#{layer.type})" if BACKTRACE_BLACKLIST.include?(layer.type)
+      return "not_a_real_request (no Controller or Job layer seen)" unless real_request?
+      return "under_threshold" if layer.total_exclusive_time <= backtrace_threshold
+      "unknown"
     end
 
     # Returns +true+ if the total call time of AutoInstrument layers exceeds +AUTO_INSTRUMENT_TIMING_THRESHOLD+ and

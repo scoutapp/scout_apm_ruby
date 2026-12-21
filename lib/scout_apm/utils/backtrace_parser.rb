@@ -27,6 +27,11 @@ module ScoutApm
         @@app_dir_regex = %r[#{root}/((?:#{dir_pattern}).*)]
       end
 
+      # The regex frames must match to count as the app's own code.
+      def app_dir_regex
+        @@app_dir_regex
+      end
+
       def call
         stack = []
         call_stack.each do |c|

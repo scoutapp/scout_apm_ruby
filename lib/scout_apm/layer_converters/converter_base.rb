@@ -75,6 +75,9 @@ module ScoutApm
         return unless layer.backtrace
 
         bt = ScoutApm::Utils::BacktraceParser.new(layer.backtrace).call
+        if ScoutApm::Utils::BacktraceDebug.enabled?
+          ScoutApm::Utils::BacktraceDebug.summary_backtrace(layer, layer.backtrace, bt)
+        end
         if bt.any?
           meta.backtrace = bt
           @backtraces << meta

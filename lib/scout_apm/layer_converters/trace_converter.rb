@@ -106,7 +106,7 @@ module ScoutApm
           tags["db.class_name"] = layer.annotations[:class_name]
         end
         if layer.backtrace
-          tags[:backtrace] = backtrace_parser(layer.backtrace) rescue nil
+          tags[:backtrace] = backtrace_parser(layer.backtrace, layer) rescue nil
         end
 
         # Collect up self, and all children into result array
@@ -144,12 +144,16 @@ module ScoutApm
       # rescues to nil, so one odd frame used to drop the whole backtrace.
       FRAME = /\A(.*):(\d+)(?::in [`'](.*)')?\z/
 
-      def backtrace_parser(lines)
+      def backtrace_parser(lines, layer = nil)
         bt = ScoutApm::Utils::BacktraceParser.new(lines).call
 
-        bt.map do |line|
+        skipped = []
+        frames = bt.map do |line|
           match = line.match(FRAME)
-          next unless match
+          unless match
+            skipped << line
+            next
+          end
 
           {
             "file" => match[1],
@@ -157,6 +161,11 @@ module ScoutApm
             "function" => match[3],
           }
         end.compact
+
+        if ScoutApm::Utils::BacktraceDebug.enabled?
+          ScoutApm::Utils::BacktraceDebug.span_backtrace(layer, frames, skipped)
+        end
+        frames
       end
 
       ################################################################################
