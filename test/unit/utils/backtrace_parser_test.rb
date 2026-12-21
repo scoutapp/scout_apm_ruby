@@ -180,4 +180,49 @@ class BacktraceParserTest < Minitest::Test
     assert_equal false, (result[1] =~ %r|components/shared/helpers.rb|).nil?
     assert_equal false, (result[2] =~ %r|plugins/analytics/tracker.rb|).nil?
   end
+
+  ################################################################################
+  # Ruby 3.4 frame format
+
+  LEGACY_FRAMES = {
+    "app/models/user.rb:12:in 'User#save'" => "app/models/user.rb:12:in `save'",
+    "app/models/user.rb:12:in 'block in User#save'" => "app/models/user.rb:12:in `block in save'",
+    "app/models/user.rb:12:in 'block (2 levels) in Admin::User.import'" => "app/models/user.rb:12:in `block (2 levels) in import'",
+    "app/models/user.rb:12:in 'rescue in User#save'" => "app/models/user.rb:12:in `rescue in save'",
+    "app/models/user.rb:12:in 'Integer#+'" => "app/models/user.rb:12:in `+'",
+    "app/models/user.rb:12:in 'User#valid?'" => "app/models/user.rb:12:in `valid?'",
+    "app/models/user.rb:12:in 'User#[]='" => "app/models/user.rb:12:in `[]='",
+    "app/models/user.rb:12:in '#<Class:0x000000012345>#call'" => "app/models/user.rb:12:in `call'",
+    "app/models/user.rb:12:in 'helper'" => "app/models/user.rb:12:in `helper'",
+    "app/models/user.rb:12:in '<main>'" => "app/models/user.rb:12:in `<main>'",
+    "app/models/user.rb:12:in '<class:User>'" => "app/models/user.rb:12:in `<class:User>'",
+    "app/models/user.rb:12:in 'block in <class:User>'" => "app/models/user.rb:12:in `block in <class:User>'",
+    # Already in the old format, or no method at all: left alone.
+    "app/models/user.rb:12:in `save'" => "app/models/user.rb:12:in `save'",
+    "app/models/user.rb:12" => "app/models/user.rb:12",
+  }
+
+  def test_legacy_frame_rewrites_ruby_34_frames_to_the_old_format
+    LEGACY_FRAMES.each do |frame, expected|
+      assert_equal expected, ScoutApm::Utils::BacktraceParser.legacy_frame(frame), frame
+    end
+  end
+
+  # A frame from the Ruby running the tests, whatever its version, comes out in
+  # the old format with the method name the server parses (/:in\s`(\w+)/).
+  def test_frames_from_this_ruby_come_out_in_the_old_format
+    file = "#{root}/app/models/backtrace_probe.rb"
+    probe = Class.new do
+      eval(<<-RUBY, binding, file, 1)
+        def capture
+          [1].map { caller(0, 2) }.first
+        end
+      RUBY
+    end
+
+    result = ScoutApm::Utils::BacktraceParser.new(probe.new.capture, root).call
+
+    assert_equal "app/models/backtrace_probe.rb:2:in `block in capture'", result.first
+    assert_equal "capture", result.first[/:in\s`block in (\w+)/, 1]
+  end
 end

@@ -31,11 +31,34 @@ module ScoutApm
         stack = []
         call_stack.each do |c|
           if m = c.match(@@app_dir_regex)
-            stack << ScoutApm::Utils::Scm.relative_scm_path(m[1])
+            stack << ScoutApm::Utils::Scm.relative_scm_path(self.class.legacy_frame(m[1]))
             break if stack.size == APP_FRAMES
           end
         end
         stack
+      end
+
+      # Ruby 3.4 changed how backtrace frames name the method:
+      #
+      #   Ruby 3.3:  app/models/user.rb:12:in `block in save'
+      #   Ruby 3.4:  app/models/user.rb:12:in 'block in User#save'
+      #
+      # Scout parses frames as the old format (the agent's detailed trace
+      # converter and the server both expect the backtick, and a bare method
+      # name), so on Ruby 3.4+ the method names went missing and detailed
+      # trace backtraces were dropped. Rewrite 3.4-style frames into exactly
+      # what older Rubies produced, so the payload is the same on every Ruby.
+      RUBY34_FRAME = /\A(.*:\d+):in '(.*)'\z/
+      # The owner Ruby 3.4 puts before the method: "User#", "Admin::User.",
+      # "#<Class:0x000...>#". Only stripped from the last label segment.
+      RUBY34_OWNER = /(\A|\bin )(?:#<[^>]*>|[^\s#.<])+[#.](?=\S+\z)/
+
+      def self.legacy_frame(frame)
+        m = frame.match(RUBY34_FRAME)
+        return frame unless m
+
+        label = m[2].sub(RUBY34_OWNER) { $1 }
+        "#{m[1]}:in `#{label}'"
       end
     end
   end

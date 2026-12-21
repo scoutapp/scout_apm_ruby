@@ -139,18 +139,24 @@ module ScoutApm
       #     "function": "index"
       # },
       # ]
+      #
+      # A frame that doesn't parse is skipped rather than raising: the caller
+      # rescues to nil, so one odd frame used to drop the whole backtrace.
+      FRAME = /\A(.*):(\d+)(?::in [`'](.*)')?\z/
+
       def backtrace_parser(lines)
         bt = ScoutApm::Utils::BacktraceParser.new(lines).call
 
         bt.map do |line|
-          match = line.match(/(.*):(\d+):in `(.*)'/)
+          match = line.match(FRAME)
+          next unless match
+
           {
             "file" => match[1],
             "line" => match[2],
             "function" => match[3],
           }
-        end
-
+        end.compact
       end
 
       ################################################################################
