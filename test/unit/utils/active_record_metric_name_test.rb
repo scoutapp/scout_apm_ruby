@@ -64,6 +64,14 @@ class ActiveRecordMetricNameTest < Minitest::Test
     assert_equal "User/find", mn.to_s
   end
 
+  def test_delete_all
+    sql = %q|DELETE FROM "admin_users" WHERE "admin_users"."id" = ?|
+    name = "Admin::User Delete All"
+
+    mn = ScoutApm::Utils::ActiveRecordMetricName.new(sql, name)
+    assert_equal "Admin::User/destroy", mn.to_s
+  end
+
   def test_begin_statement
     mn = ScoutApm::Utils::ActiveRecordMetricName.new("BEGIN", nil)
     assert_equal "SQL/begin", mn.to_s
@@ -89,6 +97,12 @@ class ActiveRecordMetricNameTest < Minitest::Test
     ["Sponsorship/find",     '  SELECT   "sponsorships"."id" AS t0_r0, "sponsorships"."event_id" AS t0_r1, "sponsorships"."name" AS t0_r2, "sponsorships"."position" AS t0_r3, "sponsorships"."created_at" AS t0_r4, "sponsorships"."updated_at" AS t0_r5, "sponsorships"."display_name" AS t0_r6, "sponsorships"."home_page_id" AS t0_r7, "sponsors"."id" AS t1_r0, "sponsors"."name" AS t1_r1, "sponsors"."url" AS t1_r2, "sponsors"."created_at" AS t1_r3, "sponsors"."updated_at" AS t1_r4, "assets"."id" AS t2_r0, "assets"."type" AS t2_r1, "assets"."assetable_id" AS t2_r2, "assets"."assetable_type" AS t2_r3, "assets"."attachment_file_name" AS t2_r4, "assets"."attachment_content_type" AS t2_r5, "assets"."attachment_file_size" AS t2_r6, "assets"."attachment_updated_at" AS t2_r7, "assets"."created_at" AS t2_r8, "assets"."updated_at" AS t2_r9 FROM    "sponsorships" LEFT OUTER JOIN "ranks" ON "ranks"."sponsorship_id" = "sponsorships"."id" LEFT OUTER JOIN "sponsors" ON "sponsors"."id" = "ranks"."sponsor_id" LEFT OUTER JOIN "assets" ON "assets".'],
     ["MaxmindGeoliteCountry/find", 'SELECT country, country_code FROM maxmind_geolite_country WHERE start_ip_num <= ? AND ? <= end_ip_num'],
     ["Activity/find", 'SELECT `activities`.`id` FROM `activities` INNER JOIN `activity_attendees` ON `activity_attendees`.`activity_id` = `activities`.`id` AND `activity_attendees`.`deleted` = ? LEFT JOIN activity_recurrence_periods arp ON arp.activity_id = activities.id WHERE (activities.updated_at >= ?) AND ((activities.start_date between ? and ? and activities.all_day = ?) or (CAST(activities.start_date as Date) between ? and ? and activities.all_day = ?)) AND (activity_attendees.user_id IN (?)) AND (arp.id IS NULL)'],
+
+    ["Membership/destroy",   'DELETE FROM "membership" WHERE "membership"."membership_id" = ?'],
+    ["UserAccount/destroy",  'DELETE FROM `user_account` WHERE `user_account`.`user_account_id` = ?'],
+    ["Membership/destroy",   'DELETE FROM "membership"'],
+    ["Membership/destroy",   'DELETE FROM membership'],
+    ["Membership/destroy",   'DELETE FROM "membership";'],
 
     # Lower Case.
     # ["MaxmindGeoliteCountry#Select", 'select country, country_code from maxmind_geolite_country where start_ip_num <= ? and ? <= end_ip_num'],
