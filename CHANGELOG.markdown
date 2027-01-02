@@ -1,5 +1,7 @@
 # Pending
 
+- Include the model name in the metric for `delete_all` on Rails 7.0 and newer, and for raw `DELETE` queries. They were reported as `/destroy` instead of e.g. `User/destroy`
+
 # 7.1.1
 
 This release restores trace backtraces, and the method names in them, on Ruby 3.4 and newer.

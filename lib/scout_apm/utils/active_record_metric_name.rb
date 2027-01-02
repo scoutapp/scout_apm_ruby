@@ -74,6 +74,7 @@ module ScoutApm
         when 'load' then 'find'
         when 'destroy', 'find', 'save', 'create', 'exists' then operation
         when 'update' then 'save'
+        when 'delete' then 'destroy' # delete_all
         else
           if model == 'Join'
             operation
@@ -92,6 +93,7 @@ module ScoutApm
       INTO = 'INTO'
       NON_GREEDY_CONSUME = '.*?'
       TABLE = '(?:"|`)?(.*?)(?:"|`)?\s'
+      TABLE_OR_END = '(?:"|`)?(.*?)(?:"|`)?(?:\s|;|\z)' # the table name can be the last thing in a DELETE
       COUNT = 'COUNT\(.*?\)'
       BEGIN_STATEMENT = 'BEGIN'.freeze # BEGIN is a reserved keyword
       COMMIT = 'COMMIT'.freeze
@@ -99,7 +101,7 @@ module ScoutApm
       SELECT_REGEX = /\A#{WHITE_SPACE}(SELECT)#{WHITE_SPACE}(#{COUNT})?#{NON_GREEDY_CONSUME}#{FROM}#{WHITE_SPACE}#{TABLE}/i.freeze
       UPDATE_REGEX = /\A#{WHITE_SPACE}(UPDATE)#{WHITE_SPACE}#{TABLE}/i.freeze
       INSERT_REGEX = /\A#{WHITE_SPACE}(INSERT)#{WHITE_SPACE}#{INTO}#{WHITE_SPACE}#{TABLE}/i.freeze
-      DELETE_REGEX = /\A#{WHITE_SPACE}(DELETE)#{WHITE_SPACE}#{FROM}#{TABLE}/i.freeze
+      DELETE_REGEX = /\A#{WHITE_SPACE}(DELETE)#{WHITE_SPACE}#{FROM}#{WHITE_SPACE}#{TABLE_OR_END}/i.freeze
 
       COUNT_LABEL = 'count'.freeze
       SELECT_LABEL = 'find'.freeze
